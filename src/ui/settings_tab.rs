@@ -10,33 +10,43 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     ui.add_space(20.0);
 
     let mut changed = false;
-    changed |= engine_selector(ui, &mut app.config.download_engine, app.config.lang == Lang::Pt);
+    ui.label(if app.config.lang == Lang::Pt {
+        "Motor de download"
+    } else {
+        "Download engine"
+    });
+    changed |= engine_options(ui, &mut app.config.download_engine);
+    ui.add_space(16.0);
 
     let ncols = if ui.available_width() > 980.0 { 2 } else { 1 };
-    let right_idx = if ncols == 2 { 1 } else { 0 };
-
-    // Cada coluna flui por conta própria, e não em linhas casadas: um cartão
-    // começa logo abaixo do anterior *da mesma coluna*. Alinhar por linhas faria
-    // a coluna toda esperar pelo cartão mais alto da linha, abrindo um vão morto
-    // embaixo do mais baixo (Idioma/Tema vs. Organizar).
-    ui.columns(ncols, |cols| {
-        let left = &mut cols[0];
-        card_language_theme(left, app, &mut changed);
-        left.add_space(16.0);
-        card_accessibility(left, app, &mut changed);
-        left.add_space(16.0);
-        card_defaults(left, app, &mut changed);
-
-        let right = &mut cols[right_idx];
-        if ncols == 1 {
-            right.add_space(16.0);
-        }
-        card_organize(right, app, &mut changed);
-        right.add_space(16.0);
-        card_convert_engine(right, app, &mut changed);
-        right.add_space(16.0);
-        card_maintenance(right, app, &mut changed);
-    });
+    if ncols == 2 {
+        ui.columns(2, |cols| {
+            card_language_theme(&mut cols[0], app, &mut changed);
+            card_organize(&mut cols[1], app, &mut changed);
+        });
+        ui.add_space(16.0);
+        ui.columns(2, |cols| {
+            card_accessibility(&mut cols[0], app, &mut changed);
+            card_convert_engine(&mut cols[1], app, &mut changed);
+        });
+        ui.add_space(16.0);
+        ui.columns(2, |cols| {
+            card_defaults(&mut cols[0], app, &mut changed);
+            card_maintenance(&mut cols[1], app, &mut changed);
+        });
+    } else {
+        card_language_theme(ui, app, &mut changed);
+        ui.add_space(16.0);
+        card_accessibility(ui, app, &mut changed);
+        ui.add_space(16.0);
+        card_defaults(ui, app, &mut changed);
+        ui.add_space(16.0);
+        card_organize(ui, app, &mut changed);
+        ui.add_space(16.0);
+        card_convert_engine(ui, app, &mut changed);
+        ui.add_space(16.0);
+        card_maintenance(ui, app, &mut changed);
+    }
 
     ui.add_space(24.0);
     ui.separator();
@@ -62,7 +72,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
 fn card_language_theme(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
     let s = crate::ui::i18n::s(app.config.lang);
     theme::card_frame().show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(s.settings_language);
             for (lang, label) in [(Lang::Pt, "Português"), (Lang::En, "English")] {
@@ -94,7 +104,8 @@ fn card_language_theme(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
 fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
     let pt = app.config.lang == Lang::Pt;
     theme::card_frame().show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
+        let scale_draft_id = ui.make_persistent_id("ui_scale_draft");
         ui.label(
             egui::RichText::new(if pt { "Acessibilidade" } else { "Accessibility" })
                 .color(theme::text_muted())
@@ -115,6 +126,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             .changed()
         {
             app.config.auto_ui_scale = auto;
+            ui.ctx().data_mut(|d| d.remove::<f32>(scale_draft_id));
             if auto {
                 if let Some(h) = ui.ctx().input(|i| i.viewport().monitor_size.map(|s| s.y)) {
                     app.config.ui_scale = crate::config::settings::auto_scale_for_monitor(h);
@@ -127,20 +139,27 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(if pt { "Escala da interface" } else { "UI scale" });
-            let mut scale_pct = (app.config.ui_scale * 100.0).round();
-            if ui
-                .add(
-                    egui::Slider::new(&mut scale_pct, 80.0..=160.0)
-                        .step_by(10.0)
-                        .suffix("%"),
-                )
-                .changed()
-            {
+            let draft_pct = ui.ctx().data(|d| d.get_temp::<f32>(scale_draft_id));
+            let mut scale_pct = draft_pct.unwrap_or_else(|| (app.config.ui_scale * 100.0).round());
+            let response = ui.add(
+                egui::Slider::new(&mut scale_pct, 80.0..=160.0)
+                    .step_by(10.0)
+                    .suffix("%"),
+            );
+            if response.is_pointer_button_down_on() {
+                ui.ctx().data_mut(|d| d.insert_temp(scale_draft_id, scale_pct));
+            } else if draft_pct.is_some() || response.changed() {
+                ui.ctx().data_mut(|d| d.remove::<f32>(scale_draft_id));
                 let scale = scale_pct / 100.0;
-                app.config.ui_scale = scale;
-                app.config.auto_ui_scale = false;
-                ui.ctx().set_pixels_per_point(scale);
-                *changed = true;
+                let scale_changed = (app.config.ui_scale - scale).abs() > f32::EPSILON;
+                if scale_changed || app.config.auto_ui_scale {
+                    app.config.ui_scale = scale;
+                    app.config.auto_ui_scale = false;
+                    if scale_changed {
+                        ui.ctx().set_pixels_per_point(scale);
+                    }
+                    *changed = true;
+                }
             }
         });
         ui.add_space(6.0);
@@ -202,7 +221,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
     let s = crate::ui::i18n::s(app.config.lang);
     let pt = app.config.lang == Lang::Pt;
     theme::card_frame().show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.label(
             egui::RichText::new(s.settings_defaults)
                 .color(theme::text_muted())
@@ -341,7 +360,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
 fn card_organize(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
     let s = crate::ui::i18n::s(app.config.lang);
     theme::card_frame().show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.label(s.settings_organize);
         ui.horizontal(|ui| {
             for (val, label) in [
@@ -395,7 +414,7 @@ fn card_organize(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
 fn card_convert_engine(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
     let pt = app.config.lang == Lang::Pt;
     theme::card_frame().show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
+        ui.set_width(ui.available_width());
         ui.label(
             egui::RichText::new(if pt {
                 "Motor de conversão de documentos"
@@ -489,10 +508,13 @@ fn card_convert_engine(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                     app.config.convert_engine = eng;
                     *changed = true;
                 }
-                ui.label(
-                    egui::RichText::new(detail)
-                        .color(theme::text_faint())
-                        .size(10.0),
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(detail)
+                            .color(theme::text_faint())
+                            .size(10.0),
+                    )
+                    .wrap(true),
                 );
             });
             ui.add_space(2.0);
@@ -523,11 +545,7 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
     let mut do_orphans = false;
 
     theme::card_frame().show(ui, |ui| {
-        // Trava a largura na coluna: `set_min_width` sozinho é só um piso, e o
-        // texto ao lado do botão de atualizar esticava o cartão para fora dela.
-        let w = ui.available_width();
-        ui.set_min_width(w);
-        ui.set_max_width(w);
+        ui.set_width(ui.available_width());
         ui.label(
             egui::RichText::new(s.settings_maintenance)
                 .color(theme::text_muted())
@@ -537,7 +555,21 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.add_space(10.0);
 
         let cobalt_busy = app.queue.has_active() || matches!(app.operation.lock().unwrap().phase, crate::app::DownloadPhase::Fetching | crate::app::DownloadPhase::Downloading(_));
-        if ui.add_enabled(!cobalt_busy && app.engine.is_some(), egui::Button::new(if pt {"Instalar / reparar Cobalt"} else {"Install / repair Cobalt"})).clicked() {
+        let cobalt_button = theme::accent_button(if pt {
+            "⟳  Preparar Cobalt"
+        } else {
+            "⟳  Set up Cobalt"
+        })
+        .min_size(egui::vec2(210.0, 40.0));
+        if ui
+            .add_enabled(!cobalt_busy && app.engine.is_some(), cobalt_button)
+            .on_hover_text(if pt {
+                "Instalar ou reparar Cobalt"
+            } else {
+                "Install or repair Cobalt"
+            })
+            .clicked()
+        {
             if let Some(engine) = app.engine.clone() {
                 let toasts = app.toast_queue.clone();
                 tokio::spawn(async move {
@@ -547,14 +579,12 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 });
             }
         }
-        if ui.button(if pt {"Verificar dependências"} else {"Check dependencies"}).clicked() { app.refresh_deps(); }
-        for (name,status) in app.deps_status.lock().unwrap().iter() {ui.label(format!("{name}: {status}"));}
-
+        ui.add_space(10.0);
         let status = app.update_status.lock().unwrap().clone();
         let running = status == UpdateStatus::Running;
 
         ui.horizontal(|ui| {
-            let btn = theme::accent_button(s.settings_update).min_size(egui::vec2(180.0, 40.0));
+            let btn = theme::accent_button(s.settings_update).min_size(egui::vec2(210.0, 40.0));
             if ui.add_enabled(!running, btn).clicked() {
                 start_update(app);
             }
@@ -617,6 +647,16 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(theme::ghost_button(if pt {
+                    "🔍 Verificar dependências"
+                } else {
+                    "🔍 Check dependencies"
+                }))
+                .clicked()
+            {
+                app.refresh_deps();
+            }
+            if ui
+                .add(theme::ghost_button(if pt {
                     "🧹 Limpar temporários"
                 } else {
                     "🧹 Clear temp files"
@@ -656,6 +696,9 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 do_orphans = true;
             }
         });
+        for (name, status) in app.deps_status.lock().unwrap().iter() {
+            ui.label(format!("{name}: {status}"));
+        }
         ui.add_space(8.0);
         if ui
             .checkbox(
@@ -737,13 +780,23 @@ pub fn start_update(app: &mut App) {
 
 /// Shared preference control for defaults, batches and individual downloads.
 pub fn engine_selector(ui: &mut egui::Ui, value: &mut crate::download::engine::EnginePreference, pt: bool) -> bool {
-    use crate::download::engine::EnginePreference;
     let before = *value;
     ui.horizontal_wrapped(|ui| {
         ui.label(if pt {"Motor de download"} else {"Download engine"});
-        for engine in [EnginePreference::Auto, EnginePreference::YtDlp, EnginePreference::Cobalt] {
-            ui.selectable_value(value, engine, engine.label());
-        }
+        engine_options_content(ui, value);
     });
     before != *value
+}
+
+fn engine_options(ui: &mut egui::Ui, value: &mut crate::download::engine::EnginePreference) -> bool {
+    let before = *value;
+    ui.horizontal_wrapped(|ui| engine_options_content(ui, value));
+    before != *value
+}
+
+fn engine_options_content(ui: &mut egui::Ui, value: &mut crate::download::engine::EnginePreference) {
+    use crate::download::engine::EnginePreference;
+    for engine in [EnginePreference::Auto, EnginePreference::YtDlp, EnginePreference::Cobalt] {
+        ui.selectable_value(value, engine, engine.label());
+    }
 }
