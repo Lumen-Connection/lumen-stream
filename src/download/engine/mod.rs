@@ -10,6 +10,7 @@ mod audio_tags;
 mod convert;
 mod download;
 mod fs_utils;
+mod jsruntime;
 mod markdown;
 mod media;
 mod models;
@@ -115,6 +116,18 @@ impl DownloadEngine {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| missing_or_corrupt(&self.ffmpeg_path));
         rows.push(("ffmpeg".to_string(), ff));
+
+        let deno_bin = jsruntime::deno_path(&self.libs_dir);
+        let deno = if deno_bin.is_file() {
+            version(&deno_bin, &["--version"])
+                .await
+                .map(|l| l.replace("deno ", "").split(' ').next().unwrap_or("").to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| missing_or_corrupt(&deno_bin))
+        } else {
+            "not downloaded".to_string()
+        };
+        rows.push(("deno (JS runtime)".to_string(), deno));
 
         let pdfium = {
             use pdfium_render::prelude::Pdfium;

@@ -29,8 +29,13 @@ impl DownloadEngine {
     pub async fn resolve_source(&self, url: &str) -> String {
         let u = url.trim();
         if u.contains("spotify.com/track") {
-            let api = format!("https://open.spotify.com/oembed?url={}", u);
-            if let Ok(resp) = reqwest::get(&api).await {
+            // URL da faixa vai como parâmetro codificado: "?si=..." do link de
+            // compartilhamento não pode vazar como parâmetro do próprio oEmbed.
+            let api = reqwest::Url::parse_with_params("https://open.spotify.com/oembed", &[("url", u)]);
+            if let Ok(resp) = match api {
+                Ok(api) => reqwest::get(api).await,
+                Err(_) => return u.to_string(),
+            } {
                 if let Ok(text) = resp.text().await {
                     if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
                         if let Some(title) = json.get("title").and_then(|t| t.as_str()) {
@@ -136,7 +141,7 @@ impl DownloadEngine {
         args: &[&str],
     ) -> Result<std::process::Output, Box<dyn std::error::Error>> {
         let run = |fallback: bool| {
-            let mut cmd = tokio::process::Command::new(self.ytdlp_path());
+            let mut cmd = self.ytdlp_command();
             cmd.args(args);
             if fallback {
                 apply_youtube_player_fallback(&mut cmd, url);
@@ -297,7 +302,7 @@ impl DownloadEngine {
 
         let mut attempt = 0u32;
         while attempt < max_attempts {
-            let mut cmd = tokio::process::Command::new(self.ytdlp_path());
+            let mut cmd = self.ytdlp_command();
             cmd.arg("--no-warnings")
                 .arg("--no-playlist")
                 .arg("--newline")
@@ -710,7 +715,7 @@ impl DownloadEngine {
         // fila sem itens. `--print "%(id)s|%(title)s"` dá uma linha por item; o id
         // (11 chars, sem `|`) fica antes do primeiro `|`, então split_once basta.
         let url = format!("https://www.youtube.com/playlist?list={}", playlist_id);
-        let mut cmd = tokio::process::Command::new(self.ytdlp_path());
+        let mut cmd = self.ytdlp_command();
         cmd.arg("--no-warnings")
             .arg("--flat-playlist")
             .arg("--print")
@@ -869,7 +874,7 @@ impl DownloadEngine {
             .unwrap_or_default();
 
         let template = folder.join("%(title)s.%(ext)s");
-        let mut cmd = tokio::process::Command::new(self.ytdlp_path());
+        let mut cmd = self.ytdlp_command();
         cmd.arg("--no-warnings")
             .arg("--no-playlist")
             .arg("--skip-download")
@@ -909,7 +914,7 @@ impl DownloadEngine {
         &self,
         url: &str,
     ) -> Result<Vec<FormatRow>, Box<dyn std::error::Error>> {
-        let mut cmd = tokio::process::Command::new(self.ytdlp_path());
+        let mut cmd = self.ytdlp_command();
         cmd.arg("--no-warnings")
             .arg("--no-playlist")
             .arg("--skip-download")
