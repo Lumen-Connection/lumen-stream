@@ -306,26 +306,70 @@ impl Config {
     }
 
     pub fn load() -> Self {
-        let path = Self::config_path();
-        match std::fs::read_to_string(&path) {
-            Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
-            Err(_) => Config::default(),
-        }
+        Self::load_from(&Self::config_path())
     }
 
     pub fn save(&self) {
-        let path = Self::config_path();
+        self.save_to(&Self::config_path());
+    }
+
+    /// Lê a config; se o arquivo estiver corrompido, tenta o backup `.bak`
+    /// antes de cair nos padrões — nunca zera as preferências em silêncio.
+    fn load_from(path: &std::path::Path) -> Self {
+        let parse = |p: &std::path::Path| -> Option<Config> {
+            let content = std::fs::read_to_string(p).ok()?;
+            serde_json::from_str(&content).ok()
+        };
+        if let Some(cfg) = parse(path) {
+            return cfg;
+        }
+        let bak = backup_path(path);
+        if path.exists() {
+            crate::applog::error("config.json corrompido — tentando o backup");
+        }
+        if let Some(cfg) = parse(&bak) {
+            crate::applog::info("config restaurada do backup");
+            return cfg;
+        }
+        Config::default()
+    }
+
+    /// Grava de forma atômica: escreve num `.tmp` e renomeia por cima. Um crash
+    /// ou queda de energia no meio da escrita não deixa mais um JSON truncado.
+    /// A versão anterior válida fica guardada em `.bak`.
+    fn save_to(&self, path: &std::path::Path) {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            std::fs::write(&path, json).ok();
+        let Ok(json) = serde_json::to_string_pretty(self) else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        let written = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(json.as_bytes())?;
+            f.sync_all()
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return;
+        }
+        if path.is_file() {
+            let _ = std::fs::copy(path, backup_path(path));
+        }
+        if std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
     }
 
     pub fn db_path(&self) -> PathBuf {
         Self::data_dir().join("lumen.db")
     }
+}
+
+fn backup_path(path: &std::path::Path) -> PathBuf {
+    path.with_extension("json.bak")
 }
 
 #[cfg(test)]
@@ -449,5 +493,36 @@ mod tests {
         assert!((w - 3840.0 * 0.45).abs() < 1.0);
         let expected_h = 640.0 * (3840.0 * 0.45 / 960.0);
         assert!((h - expected_h).abs() < 1.0);
+    }
+
+    fn temp_cfg(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lumen_cfg_{tag}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("config.json")
+    }
+
+    #[test]
+    fn save_is_atomic_and_keeps_backup() {
+        let path = temp_cfg("atomic");
+        let mut c = Config::default();
+        c.theme = Theme::Light;
+        c.save_to(&path);
+        c.theme = Theme::Dark;
+        c.save_to(&path);
+        assert!(Config::load_from(&path).theme == Theme::Dark);
+        assert!(Config::load_from(&backup_path(&path)).theme == Theme::Light);
+        assert!(!path.with_extension("json.tmp").exists());
+    }
+
+    #[test]
+    fn corrupted_config_falls_back_to_backup() {
+        let path = temp_cfg("corrupt");
+        let mut c = Config::default();
+        c.theme = Theme::Light;
+        c.save_to(&path);
+        c.save_to(&path); // .bak = versão válida com Light
+        std::fs::write(&path, "{ \"theme\": ").unwrap(); // JSON truncado
+        assert!(Config::load_from(&path).theme == Theme::Light);
     }
 }
