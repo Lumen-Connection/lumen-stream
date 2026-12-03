@@ -129,7 +129,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             let mut scale_pct = (app.config.ui_scale * 100.0).round();
             if ui
                 .add(
-                    egui::Slider::new(&mut scale_pct, 80.0..=160.0)
+                    egui::Slider::new(&mut scale_pct, 70.0..=200.0)
                         .step_by(10.0)
                         .suffix("%"),
                 )
