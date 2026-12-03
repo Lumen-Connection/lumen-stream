@@ -88,6 +88,10 @@ pub struct App {
     thumb_inflight: std::collections::HashSet<String>,
     engine_holder: Arc<Mutex<Option<DownloadEngine>>>,
     engine_spawned: Arc<AtomicBool>,
+    /// Erro da inicialização do motor (download do yt-dlp/ffmpeg). Sem isso a
+    /// tela de carregamento ficava para sempre quando, p.ex., não há internet
+    /// no primeiro uso — o erro ia para o stderr, invisível num app de janela.
+    engine_error: Arc<Mutex<Option<String>>>,
     style_set: bool,
     update_checked: bool,
     win_dirty: bool,
@@ -379,6 +383,7 @@ impl App {
             thumb_inflight: std::collections::HashSet::new(),
             engine_holder,
             engine_spawned: Arc::new(AtomicBool::new(false)),
+            engine_error: Arc::new(Mutex::new(None)),
             style_set: false,
             update_checked: false,
             win_dirty: false,
@@ -1385,6 +1390,8 @@ impl App {
             self.engine_spawned.store(true, Ordering::Relaxed);
             let output_dir = self.config.default_download_dir.clone();
             let holder = self.engine_holder.clone();
+            let error_slot = self.engine_error.clone();
+            *error_slot.lock().unwrap() = None;
 
             tokio::spawn(async move {
                 match DownloadEngine::new(output_dir).await {
@@ -1393,7 +1400,8 @@ impl App {
                         *e = Some(eng);
                     }
                     Err(e) => {
-                        eprintln!("Engine init error: {}", e);
+                        crate::applog::error(&format!("falha ao iniciar o motor: {e}"));
+                        *error_slot.lock().unwrap() = Some(e.to_string());
                     }
                 }
             });
@@ -1433,9 +1441,19 @@ impl App {
         ctx.set_fonts(fonts);
     }
 
-    fn render_loading(&self, ctx: &egui::Context) {
+    /// Nova tentativa de iniciar o motor, a partir da tela de erro.
+    fn retry_engine(&mut self) {
+        *self.engine_error.lock().unwrap() = None;
+        self.engine_spawned.store(false, Ordering::Relaxed);
+    }
+
+    fn render_loading(&mut self, ctx: &egui::Context) {
         use crate::ui::theme;
         let s = crate::ui::i18n::s(self.config.lang);
+        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
+        let error = self.engine_error.lock().unwrap().clone();
+        let mut retry = false;
+        let mut open_log = false;
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(theme::bg_app()))
             .show(ctx, |ui: &mut egui::Ui| {
@@ -1448,20 +1466,62 @@ impl App {
                             .color(theme::accent()),
                     );
                     ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(s.loading_engine)
+                    if let Some(err) = &error {
+                        ui.label(
+                            egui::RichText::new(if pt {
+                                "Não foi possível preparar o motor de download"
+                            } else {
+                                "Couldn't set up the download engine"
+                            })
                             .size(15.0)
                             .color(theme::text()),
-                    );
-                    ui.label(
-                        egui::RichText::new(s.loading_engine_sub)
+                        );
+                        ui.label(
+                            egui::RichText::new(if pt {
+                                "Na primeira execução o app baixa o yt-dlp e o ffmpeg. Confira a conexão com a internet e tente de novo."
+                            } else {
+                                "On first run the app downloads yt-dlp and ffmpeg. Check your internet connection and try again."
+                            })
                             .size(13.0)
                             .color(theme::text_muted()),
-                    );
-                    ui.add_space(16.0);
-                    ui.add(egui::Spinner::new().color(theme::accent()).size(28.0));
+                        );
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(err).size(12.0).color(theme::text_muted()));
+                        ui.add_space(14.0);
+                        if ui
+                            .add(theme::accent_button(if pt { "Tentar de novo" } else { "Try again" }))
+                            .clicked()
+                        {
+                            retry = true;
+                        }
+                        if ui
+                            .add(theme::ghost_button(if pt { "Abrir log" } else { "Open log" }))
+                            .clicked()
+                        {
+                            open_log = true;
+                        }
+                    } else {
+                        ui.label(
+                            egui::RichText::new(s.loading_engine)
+                                .size(15.0)
+                                .color(theme::text()),
+                        );
+                        ui.label(
+                            egui::RichText::new(s.loading_engine_sub)
+                                .size(13.0)
+                                .color(theme::text_muted()),
+                        );
+                        ui.add_space(16.0);
+                        ui.add(egui::Spinner::new().color(theme::accent()).size(28.0));
+                    }
                 });
             });
+        if retry {
+            self.retry_engine();
+        }
+        if open_log {
+            let _ = open::that(crate::paths::data_dir().join("lumen.log"));
+        }
     }
 
     pub fn update(&mut self, ctx: &egui::Context) {
@@ -1518,6 +1578,7 @@ impl App {
         if !self.update_checked {
             self.update_checked = true;
             self.auto_update_ytdlp();
+            self.ensure_js_runtime();
         }
 
         if let Some(engine) = self.engine.clone() {
@@ -1577,10 +1638,25 @@ impl App {
         dashboard::render(self, ctx);
     }
 
+    /// Baixa o runtime JS (Deno) do yt-dlp em background, se ainda não existir.
+    /// Sem ele o YouTube perde formatos e dá mais 403 (yt-dlp >= 2025.11.12).
+    fn ensure_js_runtime(&self) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        tokio::spawn(async move {
+            if let Err(e) = engine.ensure_js_runtime().await {
+                crate::applog::error(&format!("runtime JS (Deno) indisponível: {e}"));
+            }
+        });
+    }
+
     fn auto_update_ytdlp(&mut self) {
-        const WEEK: i64 = 7 * 24 * 60 * 60;
+        // Diário: o YouTube quebra o yt-dlp com frequência, e com o app parado
+        // por semanas o binário fica para trás rápido.
+        const DAY: i64 = 24 * 60 * 60;
         let now = chrono::Utc::now().timestamp();
-        if now - self.config.last_ytdlp_update < WEEK {
+        if now - self.config.last_ytdlp_update < DAY {
             return;
         }
         let Some(engine) = self.engine.clone() else {
