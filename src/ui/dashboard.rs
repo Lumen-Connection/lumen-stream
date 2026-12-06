@@ -4,6 +4,7 @@ use crate::app::{App, DownloadPhase, MediaType, Tab};
 use crate::ui::theme;
 
 pub fn render(app: &mut App, ctx: &egui::Context) {
+    crate::ui::update_ui::render_banner(app, ctx);
     render_sidebar(app, ctx);
 
     egui::CentralPanel::default()
