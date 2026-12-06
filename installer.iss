@@ -44,3 +44,17 @@ Name: "{autodesktop}\Lumen Stream"; Filename: "{app}\lumen-stream.exe"; Tasks: d
 
 [Run]
 Filename: "{app}\lumen-stream.exe"; Description: "{cm:LaunchProgram,Lumen Stream}"; Flags: nowait postinstall skipifsilent
+; Autoatualizador: o app roda o instalador com /SILENT ... /RELAUNCH. No modo
+; silencioso a entrada acima é pulada, então esta reabre o app no fim.
+Filename: "{app}\lumen-stream.exe"; Flags: nowait; Check: ShouldRelaunch
+
+[Code]
+function ShouldRelaunch: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/RELAUNCH') = 0 then
+      Result := True;
+end;
