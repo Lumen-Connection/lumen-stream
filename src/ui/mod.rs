@@ -15,4 +15,5 @@ pub mod queue_tab;
 pub mod settings_tab;
 pub mod stats_tab;
 pub mod theme;
+pub mod update_ui;
 pub mod video_tab;

@@ -107,6 +107,14 @@ pub struct Config {
     pub watermark_opacity: f32,
     #[serde(default)]
     pub convert_engine: ConvertEngine,
+    /// Procurar nova versão do app (GitHub Releases) ao abrir, 1×/dia.
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default)]
+    pub last_app_update_check: i64,
+    /// Versão que o usuário mandou pular — o aviso não volta para ela.
+    #[serde(default)]
+    pub skipped_version: String,
 }
 
 fn default_template() -> String {
@@ -292,6 +300,9 @@ impl Default for Config {
             win_w: default_win_w(),
             win_h: default_win_h(),
             convert_engine: ConvertEngine::default(),
+            auto_check_updates: true,
+            last_app_update_check: 0,
+            skipped_version: String::new(),
         }
     }
 }

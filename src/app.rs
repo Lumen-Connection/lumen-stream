@@ -92,6 +92,10 @@ pub struct App {
     /// tela de carregamento ficava para sempre quando, p.ex., não há internet
     /// no primeiro uso — o erro ia para o stderr, invisível num app de janela.
     engine_error: Arc<Mutex<Option<String>>>,
+    /// Estado do autoatualizador do próprio app (ver crate::updater).
+    pub app_update: Arc<Mutex<crate::updater::UpdateState>>,
+    /// Aviso de nova versão fechado nesta sessão (volta na próxima abertura).
+    pub update_banner_closed: bool,
     style_set: bool,
     update_checked: bool,
     win_dirty: bool,
@@ -384,6 +388,8 @@ impl App {
             engine_holder,
             engine_spawned: Arc::new(AtomicBool::new(false)),
             engine_error: Arc::new(Mutex::new(None)),
+            app_update: Arc::new(Mutex::new(crate::updater::UpdateState::Idle)),
+            update_banner_closed: false,
             style_set: false,
             update_checked: false,
             win_dirty: false,
@@ -1579,6 +1585,7 @@ impl App {
             self.update_checked = true;
             self.auto_update_ytdlp();
             self.ensure_js_runtime();
+            self.auto_check_app_update();
         }
 
         if let Some(engine) = self.engine.clone() {
@@ -1628,7 +1635,12 @@ impl App {
         self.load_wm_preview(ctx);
         self.load_bpm_result();
         self.update_toasts();
+        let updating_app = matches!(
+            *self.app_update.lock().unwrap(),
+            crate::updater::UpdateState::Checking | crate::updater::UpdateState::Downloading { .. }
+        );
         if self.queue.has_active()
+            || updating_app
             || *self.update_status.lock().unwrap() == UpdateStatus::Running
             || !self.toasts.is_empty()
         {
@@ -1636,6 +1648,116 @@ impl App {
         }
 
         dashboard::render(self, ctx);
+    }
+
+    /// Verificação automática de nova versão do app: no máximo 1×/dia.
+    fn auto_check_app_update(&mut self) {
+        const DAY: i64 = 24 * 60 * 60;
+        let now = chrono::Utc::now().timestamp();
+        if !self.config.auto_check_updates || now - self.config.last_app_update_check < DAY {
+            return;
+        }
+        self.config.last_app_update_check = now;
+        self.config.save();
+        self.check_app_update();
+    }
+
+    /// Consulta o GitHub Releases em background (manual ou automático).
+    pub fn check_app_update(&mut self) {
+        use crate::updater::{self, UpdateState};
+        {
+            let mut st = self.app_update.lock().unwrap();
+            if matches!(*st, UpdateState::Checking | UpdateState::Downloading { .. }) {
+                return;
+            }
+            *st = UpdateState::Checking;
+        }
+        self.update_banner_closed = false;
+        let slot = self.app_update.clone();
+        tokio::spawn(async move {
+            let next = match updater::fetch_latest().await {
+                Ok(info) if updater::is_newer(&info.version, updater::CURRENT_VERSION) => {
+                    crate::applog::info(&format!("nova versão disponível: {}", info.version));
+                    UpdateState::Available(info)
+                }
+                Ok(_) => UpdateState::UpToDate,
+                Err(e) => {
+                    crate::applog::error(&format!("verificação de atualização falhou: {e}"));
+                    UpdateState::Error(e)
+                }
+            };
+            *slot.lock().unwrap() = next;
+        });
+    }
+
+    /// Baixa e verifica (SHA-256) a versão disponível.
+    pub fn download_app_update(&mut self) {
+        use crate::updater::{self, UpdateState};
+        let info = match &*self.app_update.lock().unwrap() {
+            UpdateState::Available(info) => info.clone(),
+            _ => return,
+        };
+        let kind = updater::install_kind();
+        let Some(asset) = updater::asset_for(&info, kind).cloned() else {
+            *self.app_update.lock().unwrap() = UpdateState::Error(
+                "o release não tem um pacote para este tipo de instalação".to_string(),
+            );
+            return;
+        };
+        let version = info.version.clone();
+        *self.app_update.lock().unwrap() = UpdateState::Downloading {
+            version: version.clone(),
+            progress: 0.0,
+        };
+        let slot = self.app_update.clone();
+        tokio::spawn(async move {
+            let progress_slot = slot.clone();
+            let v = version.clone();
+            let result = updater::download_verified(&info, &asset, move |p| {
+                *progress_slot.lock().unwrap() = UpdateState::Downloading {
+                    version: v.clone(),
+                    progress: p,
+                };
+            })
+            .await;
+            *slot.lock().unwrap() = match result {
+                Ok(file) => UpdateState::Ready { version, file },
+                Err(e) => {
+                    crate::applog::error(&format!("download da atualização falhou: {e}"));
+                    UpdateState::Error(e)
+                }
+            };
+        });
+    }
+
+    /// Há download/gravação em andamento que a atualização interromperia?
+    pub fn busy_for_update(&self) -> bool {
+        let op_busy = self
+            .operation
+            .lock()
+            .map(|o| matches!(o.phase, DownloadPhase::Fetching | DownloadPhase::Downloading(_)))
+            .unwrap_or(false);
+        op_busy || self.queue.has_active()
+    }
+
+    /// Inicia o instalador / troca o exe e fecha o app.
+    pub fn apply_app_update(&mut self, ctx: &egui::Context) {
+        use crate::updater::UpdateState;
+        let file = match &*self.app_update.lock().unwrap() {
+            UpdateState::Ready { file, .. } => file.clone(),
+            _ => return,
+        };
+        match crate::updater::apply(&file) {
+            Ok(()) => {
+                crate::applog::info("atualização iniciada; fechando o app");
+                self.config.save();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => {
+                crate::applog::error(&format!("falha ao aplicar atualização: {e}"));
+                *self.app_update.lock().unwrap() = UpdateState::Error(e);
+            }
+        }
     }
 
     /// Baixa o runtime JS (Deno) do yt-dlp em background, se ainda não existir.

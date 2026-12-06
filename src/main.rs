@@ -10,12 +10,14 @@ mod notify;
 mod paths;
 mod queue;
 mod ui;
+mod updater;
 
 fn main() -> eframe::Result<()> {
     let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
     let _enter = rt.enter();
 
     applog::info("Lumen Stream iniciado");
+    updater::cleanup_leftovers();
     let cfg = config::settings::Config::load();
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([cfg.win_w, cfg.win_h])

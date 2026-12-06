@@ -35,6 +35,8 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
         card_convert_engine(right, app, &mut changed);
         right.add_space(16.0);
         card_maintenance(right, app, &mut changed);
+        right.add_space(16.0);
+        crate::ui::update_ui::settings_card(right, app, &mut changed);
     });
 
     ui.add_space(24.0);
