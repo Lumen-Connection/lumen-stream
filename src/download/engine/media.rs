@@ -3,7 +3,8 @@ use std::process::Stdio;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 
-use super::models::{AudioMeta, Progress, Stage, VideoProfile};
+use super::images;
+use super::models::{categorize, AudioMeta, FileCategory, Progress, Stage, VideoProfile};
 use super::DownloadEngine;
 
 /// Codecs normalizados lidos do `ffmpeg -i`.
@@ -24,32 +25,25 @@ pub enum FinalizeMode {
     FullEncode,
 }
 
-/// Extrai `Duration: HH:MM:SS.xx` do stderr do ffmpeg.
+/// Extrai `Duration: HH:MM:SS.xx` do stderr do ffmpeg, que só vem depois do
+/// cabeçalho de versão. Transmissões sem fim conhecido dizem `N/A`.
 pub(super) fn parse_ffmpeg_duration(text: &str) -> Option<f64> {
-    for line in text.lines() {
-        let t = line.trim();
-        let rest = t.strip_prefix("Duration:")?.trim();
-        let token = rest.split(',').next()?.trim();
-        let mut parts = token.split(':');
-        let h: f64 = parts.next()?.parse().ok()?;
-        let m: f64 = parts.next()?.parse().ok()?;
-        let s: f64 = parts.next()?.parse().ok()?;
-        return Some(h * 3600.0 + m * 60.0 + s);
-    }
-    None
+    let rest = text.lines().find_map(|line| line.trim().strip_prefix("Duration:"))?;
+    let mut parts = rest.split(',').next()?.trim().split(':');
+    let h: f64 = parts.next()?.parse().ok()?;
+    let m: f64 = parts.next()?.parse().ok()?;
+    let s: f64 = parts.next()?.parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + s)
 }
 
 /// Converte linhas de progresso do ffmpeg em segundos.
-/// Aceita `out_time_us=` (µs) e `out_time_ms=` (ms).
+///
+/// Apesar do nome, `out_time_ms` também vem em microssegundos (o ffmpeg mantém
+/// assim por compatibilidade); lê-lo como ms faria a barra saltar para o fim.
 pub(super) fn parse_out_time_us(line: &str) -> Option<f64> {
     let t = line.trim();
-    if let Some(v) = t.strip_prefix("out_time_us=") {
-        return v.parse::<f64>().ok().map(|us| us / 1_000_000.0);
-    }
-    if let Some(v) = t.strip_prefix("out_time_ms=") {
-        return v.parse::<f64>().ok().map(|ms| ms / 1_000.0);
-    }
-    None
+    let us = t.strip_prefix("out_time_us=").or_else(|| t.strip_prefix("out_time_ms="))?;
+    us.parse::<f64>().ok().map(|us| us / 1_000_000.0)
 }
 
 /// Fração de progresso, limitada a 1.0.
@@ -608,6 +602,12 @@ impl DownloadEngine {
             if let Some(al) = &album {
                 cmd.arg("-metadata").arg(format!("album={}", al));
             }
+            // AAC e Opus recusam disposições como "5.1(side)", comum em AC-3, e as
+            // sem nome, comum em TTA. O filtro troca pela equivalente padrão.
+            if matches!(format_owned.as_str(), "m4a" | "aac" | "opus") {
+                cmd.arg("-af")
+                    .arg("aformat=channel_layouts=mono|stereo|2.1|quad|5.0|5.1|6.1|7.1");
+            }
             match format_owned.as_str() {
                 "mp3" => {
                     cmd.arg("-c:a").arg("libmp3lame").arg("-q:a").arg("2");
@@ -704,13 +704,8 @@ impl DownloadEngine {
             let out = out_dir.join(format!("{}.{}", stem, format));
 
             let mut cmd = tokio::process::Command::new(&self.ffmpeg_path);
-            cmd.arg("-y").arg("-i").arg(inp);
-            if max_width > 0 {
-                cmd.arg("-vf").arg(format!("scale='min({},iw)':-2", max_width));
-            }
-            for (k, v) in image_format_ffmpeg_args(&format, quality) {
-                cmd.arg(k).arg(v);
-            }
+            cmd.arg("-nostdin").arg("-y").arg("-i").arg(inp);
+            cmd.args(images::still_args(inp, &format, quality, max_width));
             cmd.arg(&out);
             #[cfg(windows)]
             cmd.creation_flags(0x08000000);
@@ -885,37 +880,53 @@ impl DownloadEngine {
             .extension()
             .map(|e| e.eq_ignore_ascii_case("gif"))
             .unwrap_or(false);
+        let from_gif = input.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
         if is_gif {
+            let from_image = categorize(&input) == FileCategory::Image;
+            let (width, fps) = images::gif_options(preset, from_image);
             return self
                 .run_ffmpeg_progress(total, on_progress, |cmd| {
                     cmd.arg("-i")
                         .arg(&input)
                         .arg("-vf")
-                        .arg(
-                            "fps=12,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
-                        )
+                        .arg(images::gif_filter(width, fps))
                         .arg(&output);
                 })
                 .await
                 .map_err(|e| format!("ffmpeg falhou ao gerar GIF: {}", e).into());
         }
 
+        // WebM não aceita H.264 nem AAC.
+        let webm = output.extension().is_some_and(|e| e.eq_ignore_ascii_case("webm"));
+        let (venc, aenc) = if webm { ("libvpx-vp9", "libopus") } else { ("libx264", "aac") };
         let preset = preset.to_string();
         self.run_ffmpeg_progress(total, on_progress, |cmd| {
             cmd.arg("-i")
                 .arg(&input)
                 .arg("-map_metadata")
                 .arg("0");
+            if from_gif {
+                // Lado par e 4:2:0: sem isso quase nenhum player abre o vídeo.
+                cmd.arg("-vf")
+                    .arg("scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p")
+                    .arg("-c:v")
+                    .arg(venc);
+                if !webm {
+                    cmd.arg("-movflags").arg("+faststart");
+                }
+                cmd.arg(&output);
+                return;
+            }
             match preset.as_str() {
                 "compress" => {
                     cmd.arg("-c:v")
-                        .arg("libx264")
+                        .arg(venc)
                         .arg("-crf")
                         .arg("28")
                         .arg("-preset")
                         .arg("medium")
                         .arg("-c:a")
-                        .arg("aac")
+                        .arg(aenc)
                         .arg("-b:a")
                         .arg("128k");
                 }
@@ -923,11 +934,11 @@ impl DownloadEngine {
                     cmd.arg("-vf")
                         .arg("scale=-2:1080")
                         .arg("-c:v")
-                        .arg("libx264")
+                        .arg(venc)
                         .arg("-crf")
                         .arg("22")
                         .arg("-c:a")
-                        .arg("aac")
+                        .arg(aenc)
                         .arg("-b:a")
                         .arg("160k");
                 }
@@ -935,11 +946,11 @@ impl DownloadEngine {
                     cmd.arg("-vf")
                         .arg("scale=-2:720")
                         .arg("-c:v")
-                        .arg("libx264")
+                        .arg(venc)
                         .arg("-crf")
                         .arg("23")
                         .arg("-c:a")
-                        .arg("aac")
+                        .arg(aenc)
                         .arg("-b:a")
                         .arg("160k");
                 }
@@ -947,18 +958,18 @@ impl DownloadEngine {
                     cmd.arg("-vf")
                         .arg("scale=-2:480")
                         .arg("-c:v")
-                        .arg("libx264")
+                        .arg(venc)
                         .arg("-crf")
                         .arg("24")
                         .arg("-c:a")
-                        .arg("aac")
+                        .arg(aenc)
                         .arg("-b:a")
                         .arg("128k");
                 }
                 p if p.starts_with("manual:") => {
                     let parts: Vec<&str> = p.splitn(5, ':').collect();
                     let g = |i: usize| parts.get(i).map(|s| s.trim()).filter(|s| !s.is_empty());
-                    cmd.arg("-c:v").arg("libx264");
+                    cmd.arg("-c:v").arg(venc);
                     if let Some(h) = g(1) {
                         cmd.arg("-vf").arg(format!("scale=-2:{}", h));
                     }
@@ -974,7 +985,7 @@ impl DownloadEngine {
                         }
                     }
                     cmd.arg("-c:a")
-                        .arg("aac")
+                        .arg(aenc)
                         .arg("-b:a")
                         .arg(g(4).unwrap_or("160k"));
                 }
@@ -984,20 +995,6 @@ impl DownloadEngine {
         })
         .await
         .map_err(|e| format!("ffmpeg falhou ao converter: {}", e).into())
-    }
-}
-
-/// Args de qualidade do ffmpeg por formato de imagem.
-/// PNG é sem perdas — não recebe parâmetro de qualidade.
-pub fn image_format_ffmpeg_args(format: &str, quality: u32) -> Vec<(String, String)> {
-    match format {
-        "jpg" | "jpeg" => {
-            let qv = 2 + ((100u32.saturating_sub(quality.min(100))) * 29 / 100);
-            vec![("-q:v".into(), qv.to_string())]
-        }
-        "webp" => vec![("-quality".into(), quality.min(100).to_string())],
-        "png" => vec![("-compression_level".into(), "9".into())],
-        _ => Vec::new(),
     }
 }
 
@@ -1074,6 +1071,9 @@ mod tests {
 
     #[test]
     fn parse_ffmpeg_duration_hh_mm_ss() {
+        // A saída de verdade tem o cabeçalho do ffmpeg antes.
+        let real = "ffmpeg version 8.0 Copyright (c)\n  built with gcc\nInput #0, wav, from 'a.wav':\n  Duration: 00:00:02.00, bitrate: 128 kb/s\n";
+        assert_eq!(parse_ffmpeg_duration(real), Some(2.0));
         assert_eq!(
             parse_ffmpeg_duration("  Duration: 00:01:23.45, start: 0.0, bitrate: 1000 kb/s"),
             Some(83.45)
@@ -1086,6 +1086,7 @@ mod tests {
 
     #[test]
     fn parse_ffmpeg_duration_missing() {
+        assert_eq!(parse_ffmpeg_duration("Duration: N/A, bitrate: N/A"), None);
         assert_eq!(parse_ffmpeg_duration("Stream #0:0: Video"), None);
         assert_eq!(parse_ffmpeg_duration(""), None);
     }
@@ -1094,7 +1095,8 @@ mod tests {
     fn parse_out_time_us_to_seconds() {
         assert_eq!(parse_out_time_us("out_time_us=1500000"), Some(1.5));
         assert_eq!(parse_out_time_us("out_time_us=0"), Some(0.0));
-        assert_eq!(parse_out_time_us("out_time_ms=2500"), Some(2.5));
+        assert_eq!(parse_out_time_us("out_time_ms=2500000"), Some(2.5));
+        assert_eq!(parse_out_time_us("out_time_us=N/A"), None);
         assert_eq!(parse_out_time_us("progress=continue"), None);
     }
 
@@ -1173,17 +1175,6 @@ mod tests {
         assert_eq!(progress_fraction(150.0, 100.0), 1.0);
         assert!((progress_fraction(50.0, 100.0) - 0.5).abs() < 1e-9);
         assert_eq!(progress_fraction(10.0, 0.0), 0.0);
-    }
-
-    #[test]
-    fn image_format_args_quality_per_format() {
-        let jpg = image_format_ffmpeg_args("jpg", 90);
-        assert!(jpg.iter().any(|(k, _)| k == "-q:v"));
-        let webp = image_format_ffmpeg_args("webp", 80);
-        assert!(webp.iter().any(|(k, v)| k == "-quality" && v == "80"));
-        let png = image_format_ffmpeg_args("png", 50);
-        assert!(!png.iter().any(|(k, _)| k == "-q:v" || k == "-quality"));
-        assert!(png.iter().any(|(k, _)| k == "-compression_level"));
     }
 
     #[test]

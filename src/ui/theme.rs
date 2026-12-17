@@ -1,11 +1,19 @@
+//! Aplicação do tema: guarda as cores em uso, estiliza o egui e oferece os
+//! componentes básicos (botões, cartões, cabeçalhos) que as telas compartilham.
+//! O catálogo de paletas e o cálculo de contraste ficam em `palettes`.
 
+use std::sync::Arc;
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use egui::{Color32, FontId, RichText, Rounding, Stroke};
+use egui::{Color32, CornerRadius, FontFamily, FontId, RichText, Stroke};
 
-static LIGHT: AtomicBool = AtomicBool::new(false);
-static HIGH_CONTRAST: AtomicBool = AtomicBool::new(false);
+use crate::ui::palettes::{self, Colors};
+
 static COMPACT: AtomicBool = AtomicBool::new(false);
+/// Cores em uso. Trocadas inteiras por `activate`, então um frame nunca mistura
+/// duas paletas.
+static ACTIVE: RwLock<Option<Colors>> = RwLock::new(None);
 
 pub fn set_compact(c: bool) {
     COMPACT.store(c, Ordering::Relaxed);
@@ -15,155 +23,197 @@ pub fn is_compact() -> bool {
     COMPACT.load(Ordering::Relaxed)
 }
 
-pub fn set_light(light: bool) {
-    LIGHT.store(light, Ordering::Relaxed);
+pub fn colors() -> Colors {
+    ACTIVE.read().unwrap().unwrap_or_else(|| {
+        let seed = palettes::by_id(palettes::DEFAULT_DARK).expect("tema padrão").seed;
+        Colors::from_seed(&seed, None, false)
+    })
 }
 
-pub fn is_light() -> bool {
-    LIGHT.load(Ordering::Relaxed)
-}
-
-pub fn set_high_contrast(hc: bool) {
-    HIGH_CONTRAST.store(hc, Ordering::Relaxed);
-}
-
-pub fn is_hc() -> bool {
-    HIGH_CONTRAST.load(Ordering::Relaxed)
-}
-
-const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
-    Color32::from_rgb(r, g, b)
+/// Passa a usar `c` em toda a interface.
+pub fn activate(ctx: &egui::Context, c: Colors) {
+    *ACTIVE.write().unwrap() = Some(c);
+    apply(ctx);
 }
 
 pub fn bg_app() -> Color32 {
-    if is_light() { rgb(0xf3, 0xf6, 0xf8) } else { rgb(0x0a, 0x0e, 0x12) }
+    colors().bg
 }
 pub fn bg_sidebar() -> Color32 {
-    if is_light() { rgb(0xe7, 0xed, 0xf1) } else { rgb(0x07, 0x0a, 0x0d) }
+    colors().sidebar
 }
 pub fn bg_card() -> Color32 {
-    if is_light() { rgb(0xff, 0xff, 0xff) } else { rgb(0x12, 0x18, 0x21) }
+    colors().card
 }
 pub fn bg_card_hover() -> Color32 {
-    if is_light() { rgb(0xe4, 0xeb, 0xef) } else { rgb(0x1c, 0x25, 0x30) }
+    colors().hover
 }
 pub fn bg_input() -> Color32 {
-    if is_light() { rgb(0xff, 0xff, 0xff) } else { rgb(0x16, 0x1d, 0x27) }
+    colors().input
 }
 pub fn border() -> Color32 {
-    if is_hc() {
-        return if is_light() { rgb(0x00, 0x00, 0x00) } else { rgb(0xc8, 0xd0, 0xd6) };
-    }
-    if is_light() { rgb(0xd2, 0xdb, 0xe1) } else { rgb(0x26, 0x32, 0x40) }
+    colors().border
 }
-
+/// Destaque para **preencher**. Para escrever com ele, use `accent_text`.
 pub fn accent() -> Color32 {
-    rgb(0xff, 0x57, 0x22)
+    colors().accent
+}
+pub fn accent_text() -> Color32 {
+    colors().accent_text
 }
 pub fn accent_soft() -> Color32 {
-    let a = accent();
-    if is_light() {
-        blend(a, Color32::WHITE, 0.85)
-    } else {
-        a.linear_multiply(0.22)
-    }
+    colors().accent_soft
 }
-
-fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
-    let m = |x: u8, y: u8| (x as f32 * (1.0 - t) + y as f32 * t) as u8;
-    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+pub fn on_accent() -> Color32 {
+    colors().on_accent
 }
-
 pub fn text() -> Color32 {
-    if is_hc() {
-        return if is_light() { rgb(0x00, 0x00, 0x00) } else { rgb(0xff, 0xff, 0xff) };
-    }
-    if is_light() { rgb(0x16, 0x20, 0x2a) } else { rgb(0xee, 0xf3, 0xf6) }
+    colors().text
 }
 pub fn text_muted() -> Color32 {
-    if is_hc() {
-        return if is_light() { rgb(0x20, 0x20, 0x24) } else { rgb(0xe0, 0xe6, 0xea) };
-    }
-    if is_light() { rgb(0x54, 0x61, 0x6c) } else { rgb(0x93, 0xa1, 0xad) }
+    colors().muted
 }
 pub fn text_faint() -> Color32 {
-    if is_hc() {
-        return if is_light() { rgb(0x40, 0x40, 0x46) } else { rgb(0xc0, 0xc6, 0xcc) };
-    }
-    if is_light() { rgb(0x94, 0xa2, 0xac) } else { rgb(0x5a, 0x66, 0x70) }
+    colors().faint
 }
-
 pub fn danger() -> Color32 {
-    if is_light() { rgb(0xd3, 0x2f, 0x2f) } else { rgb(0xff, 0x4d, 0x4d) }
+    colors().danger
 }
 
-pub const CARD_ROUNDING: f32 = 10.0;
+/// Família em negrito. O `.strong()` do egui só troca a cor; o peso de verdade
+/// vem de uma fonte própria (ver `install_fonts`).
+pub fn bold() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
+pub fn bold_id(size: f32) -> FontId {
+    FontId::new(size, bold())
+}
+
+/// Família de ícones preenchidos, usada em estados ativos. O traço comum sai da
+/// própria fonte de texto, que tem o Phosphor regular como reserva.
+pub fn fill_family() -> FontFamily {
+    FontFamily::Name("phosphor-fill".into())
+}
+
+/// Texto em negrito na cor principal.
+pub fn title(s: impl Into<String>, size: f32) -> RichText {
+    RichText::new(s).font(bold_id(size)).color(text())
+}
+
+/// Segoe UI no Windows (a fonte do sistema, com peso de verdade para títulos),
+/// Ubuntu embutida nos demais. Os ícones Phosphor entram como reserva, então
+/// `"⟨ícone⟩  Texto"` funciona em qualquer rótulo. Outros alfabetos vêm do
+/// provedor de fontes do sistema (feature `system_fonts` do eframe).
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut add = |name: &str, path: &str| -> bool {
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+        fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_owned(bytes)));
+        true
+    };
+    let regular = add("segoe", "C:/Windows/Fonts/segoeui.ttf");
+    let semibold = add("segoe-bold", "C:/Windows/Fonts/seguisb.ttf")
+        || add("segoe-bold", "C:/Windows/Fonts/segoeuib.ttf");
+    let symbols = add("segoe-symbol", "C:/Windows/Fonts/seguisym.ttf");
+
+    if regular {
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
+    }
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    if symbols {
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push("segoe-symbol".into());
+        }
+    }
+
+    let mut bold_stack = fonts.families[&FontFamily::Proportional].clone();
+    if semibold {
+        bold_stack.insert(0, "segoe-bold".into());
+    }
+    fonts.families.insert(bold(), bold_stack);
+
+    fonts.font_data.insert(
+        "phosphor-fill".into(),
+        Arc::new(egui_phosphor::Variant::Fill.font_data()),
+    );
+    fonts.families.insert(fill_family(), vec!["phosphor-fill".into()]);
+    ctx.set_fonts(fonts);
+}
+
+pub const CARD_ROUNDING: u8 = 14;
+pub const WIDGET_ROUNDING: u8 = 9;
 
 pub fn apply(ctx: &egui::Context) {
-    let mut style = (*ctx.style()).clone();
+    let k = colors();
+    let mut style = (*ctx.global_style()).clone();
     let v = &mut style.visuals;
 
-    v.dark_mode = !is_light();
-    v.override_text_color = Some(text());
-    v.hyperlink_color = accent();
-    v.warn_fg_color = accent();
-    v.error_fg_color = danger();
+    v.dark_mode = k.dark;
+    v.override_text_color = Some(k.text);
+    v.weak_text_color = Some(k.muted);
+    v.hyperlink_color = k.accent_text;
+    v.warn_fg_color = k.accent_text;
+    v.error_fg_color = k.danger;
 
-    v.selection.bg_fill = accent().linear_multiply(0.45);
-    v.selection.stroke = Stroke::new(1.0_f32, accent());
+    v.selection.bg_fill = palettes::mix(k.card, k.accent, 0.45);
+    v.selection.stroke = Stroke::new(1.0_f32, k.accent_text);
 
-    v.window_fill = bg_card();
-    v.window_stroke = Stroke::new(1.0_f32, border());
-    v.window_rounding = Rounding::same(12.0);
+    v.window_fill = k.card;
+    v.window_stroke = Stroke::new(1.0_f32, k.border);
+    v.window_corner_radius = CornerRadius::same(16);
+    v.menu_corner_radius = CornerRadius::same(12);
     v.window_shadow = egui::epaint::Shadow {
-        offset: egui::vec2(0.0, 8.0),
-        blur: 24.0,
-        spread: 0.0,
-        color: Color32::from_black_alpha(if is_light() { 60 } else { 160 }),
+        offset: [0, 12],
+        blur: 32,
+        spread: 0,
+        color: Color32::from_black_alpha(if k.dark { 150 } else { 50 }),
     };
-    v.popup_shadow = v.window_shadow;
+    v.popup_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, ..v.window_shadow };
 
-    v.panel_fill = bg_app();
-    v.faint_bg_color = bg_card();
-    v.extreme_bg_color = bg_input();
-    v.code_bg_color = bg_input();
+    v.panel_fill = k.bg;
+    v.faint_bg_color = k.card;
+    v.extreme_bg_color = k.input;
+    v.text_edit_bg_color = Some(k.input);
+    v.slider_trailing_fill = true;
+    v.interact_cursor = Some(egui::CursorIcon::PointingHand);
 
+    let paint = |s: &mut egui::style::WidgetVisuals, bg: Color32, line: Color32, fg: Color32| {
+        s.bg_fill = bg;
+        s.weak_bg_fill = bg;
+        s.bg_stroke = Stroke::new(1.0_f32, line);
+        s.fg_stroke = Stroke::new(1.0_f32, fg);
+        s.corner_radius = CornerRadius::same(WIDGET_ROUNDING);
+        s.expansion = 0.0;
+    };
     let w = &mut v.widgets;
-    w.noninteractive.bg_fill = bg_card();
-    w.noninteractive.weak_bg_fill = bg_card();
-    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, border());
-    w.noninteractive.fg_stroke = Stroke::new(1.0_f32, text_muted());
-    w.noninteractive.rounding = Rounding::same(8.0);
+    paint(&mut w.noninteractive, k.card, k.border, k.muted);
+    paint(&mut w.inactive, k.input, k.border, k.text);
+    // O egui pinta o trilho do slider com `bg_fill`; botões usam `weak_bg_fill`.
+    w.inactive.bg_fill = palettes::mix(k.card, k.muted, 0.35);
+    paint(&mut w.hovered, k.hover, palettes::mix(k.border, k.accent, 0.55), k.text);
+    paint(&mut w.active, k.accent_soft, k.accent, k.text);
+    paint(&mut w.open, k.hover, k.border, k.text);
 
-    w.inactive.bg_fill = bg_input();
-    w.inactive.weak_bg_fill = bg_input();
-    w.inactive.bg_stroke = Stroke::new(1.0_f32, border());
-    w.inactive.fg_stroke = Stroke::new(1.0_f32, text());
-    w.inactive.rounding = Rounding::same(8.0);
-
-    w.hovered.bg_fill = bg_card_hover();
-    w.hovered.weak_bg_fill = bg_card_hover();
-    w.hovered.bg_stroke = Stroke::new(1.0_f32, accent());
-    w.hovered.fg_stroke = Stroke::new(1.0_f32, text());
-    w.hovered.rounding = Rounding::same(8.0);
-
-    w.active.bg_fill = accent();
-    w.active.weak_bg_fill = accent();
-    w.active.bg_stroke = Stroke::new(1.0_f32, accent());
-    w.active.fg_stroke = Stroke::new(1.0_f32, text());
-    w.active.rounding = Rounding::same(8.0);
-
+    let s = &mut style.spacing;
+    s.scroll = egui::style::ScrollStyle::floating();
+    // O esmaecido do egui pinta com a cor de fundo, que aqui pode ser uma capa.
+    s.scroll.fade.strength = 0.0;
     if is_compact() {
-        style.spacing.item_spacing = egui::vec2(7.0, 6.0);
-        style.spacing.button_padding = egui::vec2(10.0, 5.0);
-        style.spacing.window_margin = egui::Margin::same(12.0);
+        s.item_spacing = egui::vec2(7.0, 6.0);
+        s.button_padding = egui::vec2(10.0, 5.0);
+        s.window_margin = egui::Margin::same(12);
     } else {
-        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-        style.spacing.button_padding = egui::vec2(14.0, 8.0);
-        style.spacing.window_margin = egui::Margin::same(18.0);
+        s.item_spacing = egui::vec2(10.0, 10.0);
+        s.button_padding = egui::vec2(14.0, 8.0);
+        s.window_margin = egui::Margin::same(18);
     }
 
-    ctx.set_style(style);
+    // O egui guarda um estilo por tema (claro/escuro) e alterna conforme o
+    // sistema. Quem decide aqui é a nossa paleta, então os dois ficam iguais.
+    ctx.all_styles_mut(|st| *st = style.clone());
 }
 
 /// Margem interna do `card_frame`. Exposta para quem precisa converter entre a
@@ -184,36 +234,141 @@ pub fn is_narrow(ui: &egui::Ui) -> bool {
 /// Os dois quebram linha e o título encolhe em janela estreita. Um `ui.label`
 /// solto dentro de `horizontal` não quebra, e no tamanho mínimo de janela o
 /// título simplesmente saía pela borda direita e era cortado.
-pub fn page_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
-    let size = if is_narrow(ui) { 21.0 } else { 30.0 };
-    ui.add(
-        egui::Label::new(RichText::new(title).color(text()).size(size).strong()).wrap(true),
-    );
+pub fn page_header(ui: &mut egui::Ui, heading: &str, subtitle: &str) {
+    let size = if is_narrow(ui) { 22.0 } else { 30.0 };
+    ui.add(egui::Label::new(title(heading, size)).wrap());
     if !subtitle.is_empty() {
-        ui.add(
-            egui::Label::new(RichText::new(subtitle).color(text_muted()).size(14.0)).wrap(true),
-        );
+        ui.add_space(-4.0);
+        ui.add(egui::Label::new(RichText::new(subtitle).color(text_muted()).size(14.0)).wrap());
     }
 }
 
 pub fn card_frame() -> egui::Frame {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(bg_card())
-        .rounding(Rounding::same(CARD_ROUNDING))
+        .corner_radius(CornerRadius::same(CARD_ROUNDING))
         .stroke(Stroke::new(1.0_f32, border()))
-        .inner_margin(egui::Margin::same(CARD_MARGIN))
+        .inner_margin(egui::Margin::same(CARD_MARGIN as i8))
 }
 
 pub fn accent_button(label: &str) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(label.to_string()).color(Color32::WHITE).size(15.0))
+    egui::Button::new(RichText::new(label).font(bold_id(14.5)).color(on_accent()))
         .fill(accent())
-        .rounding(Rounding::same(8.0))
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(WIDGET_ROUNDING))
 }
 
 pub fn ghost_button(label: &str) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(label.to_string()).color(text()).size(15.0))
-        .fill(bg_card())
-        .rounding(Rounding::same(8.0))
+    egui::Button::new(RichText::new(label).color(text()).size(14.5))
+        .fill(bg_card_hover())
+        .stroke(Stroke::new(1.0_f32, border()))
+        .corner_radius(CornerRadius::same(WIDGET_ROUNDING))
+}
+
+/// Botão de opção (idioma, formato, filtro): preenchido quando escolhido.
+pub fn choice(label: impl Into<String>, selected: bool) -> egui::Button<'static> {
+    let (fill, fg, line) = if selected {
+        (accent(), on_accent(), accent())
+    } else {
+        (bg_input(), text(), border())
+    };
+    egui::Button::new(RichText::new(label).color(fg).size(14.0))
+        .fill(fill)
+        .stroke(Stroke::new(1.0_f32, line))
+        .corner_radius(CornerRadius::same(WIDGET_ROUNDING))
+}
+
+/// Contorno de controles pequenos. A borda dos cartões é discreta demais para
+/// eles: numa caixa vazia ou no trilho, a linha é tudo o que há para ver.
+fn control_line() -> Color32 {
+    palettes::mix(bg_card(), text_muted(), 0.65)
+}
+
+/// Caixa de seleção: contorno nítido quando vazia, cor de destaque quando marcada.
+pub fn check(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
+    const BOX: f32 = 18.0;
+    let gap = if label.is_empty() { 0.0 } else { 10.0 };
+    let wrap = (ui.available_width() - BOX - gap).max(40.0);
+    let galley = ui.painter().layout(label.to_owned(), egui::FontId::proportional(14.0), text(), wrap);
+    let size = egui::vec2(BOX + gap + galley.size().x, galley.size().y.max(24.0));
+    let (rect, mut resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let at = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + BOX / 2.0, rect.center().y),
+        egui::Vec2::splat(BOX),
+    );
+    let line = if *on || resp.hovered() || resp.has_focus() { accent() } else { control_line() };
+    let fill = if *on { accent() } else { bg_input() };
+    let p = ui.painter();
+    p.rect(at, CornerRadius::same(5), fill, Stroke::new(1.5_f32, line), egui::StrokeKind::Inside);
+    if *on {
+        let font = egui::FontId::proportional(13.0);
+        p.text(at.center(), egui::Align2::CENTER_CENTER, egui_phosphor::regular::CHECK, font, on_accent());
+    }
+    if resp.has_focus() {
+        p.rect_stroke(at.expand(3.0), CornerRadius::same(7), Stroke::new(1.5_f32, text()), egui::StrokeKind::Inside);
+    }
+    let y = rect.center().y - galley.size().y / 2.0;
+    p.galley(egui::pos2(at.right() + gap, y), galley, text());
+    let enabled = ui.is_enabled();
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *on, label));
+    resp
+}
+
+/// Seletor de cor com contorno: sem ele, a cor igual à do cartão some.
+pub fn color_button(ui: &mut egui::Ui, color: &mut Color32) -> egui::Response {
+    let r = egui::color_picker::color_edit_button_srgba(ui, color, egui::color_picker::Alpha::Opaque);
+    let round = CornerRadius::same(WIDGET_ROUNDING);
+    ui.painter().rect_stroke(r.rect, round, Stroke::new(1.0_f32, control_line()), egui::StrokeKind::Outside);
+    r
+}
+
+/// Rótulo pequeno que abre uma seção dentro de um cartão.
+pub fn section_label(ui: &mut egui::Ui, s: &str) {
+    ui.label(RichText::new(s).font(bold_id(12.5)).color(text_muted()));
+}
+
+/// Botão redondo só com ícone. `active` usa o ícone preenchido, em destaque.
+pub fn icon_button(
+    ui: &mut egui::Ui,
+    icon: &str,
+    size: f32,
+    active: bool,
+    tip: &str,
+) -> egui::Response {
+    let side = size + 14.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
+    let on = resp.hovered() || resp.has_focus();
+    if on && ui.is_enabled() {
+        ui.painter().circle_filled(rect.center(), side / 2.0, bg_card_hover());
+    }
+    let color = match (ui.is_enabled(), active, on) {
+        (false, ..) => text_faint().gamma_multiply(0.5),
+        (_, true, _) => accent_text(),
+        (_, _, true) => text(),
+        _ => text_muted(),
+    };
+    let family = if active { fill_family() } else { FontFamily::Proportional };
+    let font = FontId::new(size, family);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, font, color);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
+}
+
+/// Uma linha de texto cortada com reticências para caber em `max_w`.
+pub fn elided(
+    painter: &egui::Painter,
+    s: &str,
+    font: FontId,
+    color: Color32,
+    max_w: f32,
+) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(s.replace('\n', " "), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_w.max(0.0));
+    painter.layout_job(job)
 }
 
 pub fn paste_clipboard() -> Option<String> {
@@ -226,92 +381,65 @@ pub fn set_clipboard(text: &str) -> bool {
         .is_ok()
 }
 
-pub fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> bool {
-    let desired = egui::vec2(ui.available_width(), 46.0);
-    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+pub const NAV_H: f32 = 36.0;
 
-    let focused = resp.has_focus();
-    let bg = if selected {
-        accent_soft()
-    } else if resp.hovered() || focused {
-        bg_card_hover()
-    } else {
-        Color32::TRANSPARENT
+pub fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> egui::Response {
+    let h = if is_compact() { NAV_H - 5.0 } else { NAV_H };
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click());
+    let on = resp.hovered() || resp.has_focus();
+    let bg = match (selected, on) {
+        (true, _) => accent_soft(),
+        (_, true) => bg_card_hover(),
+        _ => Color32::TRANSPARENT,
     };
-    ui.painter().rect_filled(rect, Rounding::same(10.0), bg);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, CornerRadius::same(WIDGET_ROUNDING), bg);
 
-    if selected {
-        let bar = egui::Rect::from_min_size(
-            egui::pos2(rect.min.x, rect.min.y + 9.0),
-            egui::vec2(3.0, rect.height() - 18.0),
-        );
-        ui.painter().rect_filled(bar, Rounding::same(2.0), accent());
-    }
-
-    // A aba ativa mantém a fonte branca (text()) — nunca troca para laranja.
-    let color = text();
-    ui.painter().text(
-        egui::pos2(rect.min.x + 14.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
+    let fg = if selected {
+        accent_text()
+    } else if on {
+        text()
+    } else {
+        text_muted()
+    };
+    let family = if selected { fill_family() } else { FontFamily::Proportional };
+    painter.text(
+        egui::pos2(rect.min.x + 20.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(21.0),
-        color,
+        FontId::new(18.0, family),
+        fg,
     );
-    ui.painter().text(
-        egui::pos2(rect.min.x + 48.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(17.5),
-        color,
-    );
-
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if focused && resp.ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space)) {
-        return true;
-    }
-    resp.clicked()
+    let font = if selected { bold_id(14.5) } else { FontId::proportional(14.5) };
+    let galley = elided(&painter, label, font, fg, rect.width() - 48.0);
+    let y = rect.center().y - galley.size().y / 2.0;
+    painter.galley(egui::pos2(rect.min.x + 40.0, y), galley, fg);
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, label)
+    });
+    resp
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Teste único: os modos são estado global (atomics) e testes rodam em
-    // paralelo — um só teste evita corrida entre set/get de temas diferentes.
+    // Teste único: a paleta ativa é estado global e os testes rodam em paralelo.
     #[test]
-    fn theme_modes_swap_palettes_and_keep_accent() {
-        let (l0, h0, c0) = (is_light(), is_hc(), is_compact());
+    fn activating_a_palette_swaps_every_colour_and_the_egui_style() {
+        let ctx = egui::Context::default();
+        let dark = Colors::from_seed(&palettes::by_id("nord").unwrap().seed, None, false);
+        activate(&ctx, dark);
+        assert!(colors().dark);
+        assert_eq!((bg_app(), accent()), (dark.bg, dark.accent));
+        assert_eq!(ctx.global_style().visuals.panel_fill, dark.bg);
 
-        set_light(false);
-        set_high_contrast(false);
-        let dark_bg = bg_app();
-        let dark_text = text();
-
-        set_light(true);
-        assert!(is_light());
-        assert_ne!(bg_app(), dark_bg, "claro e escuro devem ter fundos distintos");
-        assert_ne!(text(), dark_text, "texto acompanha o tema");
-
-        // O laranja da marca é fixo, independente do tema.
-        set_light(false);
-        let a = accent();
-        set_light(true);
-        assert_eq!(accent(), a);
-        assert_eq!(a, Color32::from_rgb(0xff, 0x57, 0x22));
-
-        let normal_border = border();
-        set_high_contrast(true);
-        assert!(is_hc());
-        assert_ne!(border(), normal_border);
-
-        set_compact(true);
-        assert!(is_compact());
-
-        // Restaura o estado global para não vazar para outros testes.
-        set_light(l0);
-        set_high_contrast(h0);
-        set_compact(c0);
+        let pink = Color32::from_rgb(0xec, 0x48, 0x99);
+        let seed = palettes::by_id("ocean-light").unwrap().seed;
+        activate(&ctx, Colors::from_seed(&seed, Some(pink), false));
+        assert!(!colors().dark);
+        assert_eq!(accent(), pink, "o destaque escolhido vale sobre o do tema");
+        assert!(!ctx.global_style().visuals.dark_mode);
     }
 }

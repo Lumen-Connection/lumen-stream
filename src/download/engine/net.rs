@@ -1,8 +1,11 @@
 use super::models::ThumbImage;
 
 pub async fn download_thumbnail(url: &str) -> Option<ThumbImage> {
-    let bytes = reqwest::get(url).await.ok()?.bytes().await.ok()?;
-    let img = image::load_from_memory(&bytes).ok()?;
+    thumbnail_from(&reqwest::get(url).await.ok()?.bytes().await.ok()?)
+}
+
+pub(super) fn thumbnail_from(bytes: &[u8]) -> Option<ThumbImage> {
+    let img = image::load_from_memory(bytes).ok()?;
     let img = if img.width() > 360 {
         img.resize(
             360,

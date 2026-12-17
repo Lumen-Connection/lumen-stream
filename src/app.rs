@@ -7,16 +7,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::config::settings::Config;
 use crate::db::database::Database;
 
-pub struct TagEditState {
-    pub path: String,
-    pub t: crate::download::engine::AudioTags,
-    pub detecting: bool,
-}
+use crate::ui::tag_editor::TagEditState;
 use crate::download::engine::{DownloadEngine, VideoPreview};
 use crate::queue::Queue;
 use crate::ui::dashboard;
 
 pub struct App {
+    pub music: crate::music::Music,
+    pub lib: crate::ui::library_tab::LibraryUi,
+    pub player_ui: crate::ui::player_ui::PlayerUi,
+    pub appearance: crate::ui::appearance::AppearanceUi,
+    pub settings_section: crate::ui::settings_tab::Section,
+    pub sync: Option<crate::sync::SyncServer>,
+    pub sync_error: Option<String>,
+    pub devices: Vec<crate::music::library::Device>,
+    devices_epoch: u64,
+    /// A capa borrada está pintada atrás da interface neste quadro.
+    pub backdrop: bool,
     pub active_tab: Tab,
     pub music_url: String,
     pub video_url: String,
@@ -80,7 +87,12 @@ pub struct App {
     pub cmd_palette_open: bool,
     pub cmd_query: String,
     pub restyle: bool,
+    /// Tema do sistema, para o modo "Sistema".
+    system_dark: bool,
+    /// Cor viva da capa tocando (só quando a opção está ligada).
+    pub cover_accent: Option<egui::Color32>,
     pub brand_texture: Option<egui::TextureHandle>,
+    pub wordmark_texture: Option<egui::TextureHandle>,
     pub connection_texture: Option<egui::TextureHandle>,
     pub gallery_textures: HashMap<PathBuf, egui::TextureHandle>,
     pub thumb_textures: HashMap<String, egui::TextureHandle>,
@@ -98,7 +110,7 @@ pub struct App {
     pub update_banner_closed: bool,
     style_set: bool,
     update_checked: bool,
-    win_dirty: bool,
+    config_dirty: bool,
     pub live_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub live_started: Option<std::time::Instant>,
     /// Cache do histórico ativo. Recarregado só quando a época de escrita muda
@@ -140,6 +152,9 @@ pub enum Tab {
     Video,
     Converter,
     Queue,
+    Songs,
+    Liked,
+    Playlists,
     Folders,
     Games,
     Cloud,
@@ -150,12 +165,15 @@ pub enum Tab {
 
 /// Ordem canônica das abas na barra lateral — fonte única usada pela navegação
 /// por atalho (Ctrl+Tab).
-pub const TAB_ORDER: [Tab; 11] = [
+pub const TAB_ORDER: [Tab; 14] = [
     Tab::Home,
     Tab::Music,
     Tab::Video,
-    Tab::Converter,
     Tab::Queue,
+    Tab::Songs,
+    Tab::Liked,
+    Tab::Playlists,
+    Tab::Converter,
     Tab::Folders,
     Tab::Games,
     Tab::Cloud,
@@ -172,6 +190,9 @@ impl Tab {
             Tab::Video => "video",
             Tab::Converter => "converter",
             Tab::Queue => "queue",
+            Tab::Songs => "songs",
+            Tab::Liked => "liked",
+            Tab::Playlists => "playlists",
             Tab::Folders => "folders",
             Tab::Games => "games",
             Tab::Cloud => "cloud",
@@ -193,6 +214,9 @@ impl Tab {
             "video" => Tab::Video,
             "converter" => Tab::Converter,
             "queue" => Tab::Queue,
+            "songs" => Tab::Songs,
+            "liked" => Tab::Liked,
+            "playlists" => Tab::Playlists,
             "folders" => Tab::Folders,
             "gallery" => Tab::Video,
             "games" => Tab::Games,
@@ -263,7 +287,7 @@ pub enum MediaType {
 }
 
 impl App {
-    pub fn new() -> Self {
+    pub fn new(ctx: &egui::Context) -> Self {
         let mut config = Config::load();
         let db = Database::open(&config.db_path());
         db.purge_old_trash(30);
@@ -319,7 +343,27 @@ impl App {
         let mut queue = Queue::new();
         queue.load(&Self::queue_path());
 
-        App {
+        // Sem conseguir abrir o banco, o resto do app ainda serve: a biblioteca
+        // fica em memória e o erro vai para o log.
+        let music = crate::music::Music::new(config.db_path(), ctx).unwrap_or_else(|e| {
+            crate::applog::error(&format!("biblioteca de música: {e}"));
+            crate::music::Music::new(":memory:".into(), ctx).expect("SQLite em memória")
+        });
+        if !config.music_folders.is_empty() {
+            music.start_scan(config.music_folders.clone(), ctx);
+        }
+
+        let mut app = App {
+            music,
+            lib: Default::default(),
+            player_ui: Default::default(),
+            appearance: Default::default(),
+            settings_section: Default::default(),
+            sync: None,
+            sync_error: None,
+            devices: Vec::new(),
+            devices_epoch: u64::MAX,
+            backdrop: false,
             active_tab: Tab::from_id(&config.last_tab),
             music_url: String::new(),
             video_url: String::new(),
@@ -353,6 +397,7 @@ impl App {
             info_window: Arc::new(Mutex::new(None)),
             qr_window: None,
             brand_texture: None,
+            wordmark_texture: None,
             connection_texture: None,
             pdf_reorder: None,
             tag_editor: None,
@@ -381,6 +426,8 @@ impl App {
             cmd_palette_open: false,
             cmd_query: String::new(),
             restyle: false,
+            system_dark: true,
+            cover_accent: None,
             gallery_textures: HashMap::new(),
             thumb_textures: HashMap::new(),
             thumb_ready: Arc::new(Mutex::new(Vec::new())),
@@ -392,7 +439,7 @@ impl App {
             update_banner_closed: false,
             style_set: false,
             update_checked: false,
-            win_dirty: false,
+            config_dirty: false,
             live_stop: None,
             live_started: None,
             // u64::MAX força a primeira carga em ambos os caches (nenhuma época
@@ -403,7 +450,110 @@ impl App {
             folders_cache_epoch: u64::MAX,
             last_monitor_size: None,
             pending_window_size: None,
+        };
+        app.update_sync(ctx);
+        app
+    }
+
+    /// Cor de um painel: translúcida quando há capa borrada atrás dele.
+    pub fn surface(&self, c: egui::Color32) -> egui::Color32 {
+        if self.backdrop { c.gamma_multiply(0.55) } else { c }
+    }
+
+    /// Vai para uma aba pela navegação: sempre na página inicial dela.
+    pub fn go(&mut self, tab: Tab) {
+        self.active_tab = tab;
+        self.lib.open_playlist = None;
+        self.lib.group = None;
+        self.lib.search.clear();
+        self.lib.selected.clear();
+        self.player_ui.fullscreen = false;
+    }
+
+    pub fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
+        self.fullscreen = on;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+    }
+
+    /// Liga ou desliga o servidor do celular conforme a configuração.
+    pub fn update_sync(&mut self, ctx: &egui::Context) {
+        self.sync_error = None;
+        if !self.config.sync_enabled {
+            self.sync = None;
+        } else if self.sync.is_none() {
+            let wake = ctx.clone();
+            let started = crate::sync::SyncServer::start(&self.config.db_path(), move || {
+                crate::music::library::bump();
+                wake.request_repaint();
+            });
+            match started {
+                Ok(s) => self.sync = Some(s),
+                Err(e) => {
+                    crate::applog::error(&format!("sincronização: {e}"));
+                    self.sync_error = Some(e);
+                }
+            }
         }
+    }
+
+    pub fn refresh_devices(&mut self) {
+        self.devices = self.music.lib.devices();
+    }
+
+    /// Tudo que anda sem depender da tela: música, fila de downloads, celular.
+    fn background(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let ffmpeg = self.engine.as_ref().map(|e| e.ffmpeg_path().to_path_buf());
+        self.music.tick(ctx, ffmpeg.as_deref(), self.config.auto_library);
+        self.music.attach_media(frame, ctx);
+        self.pump_queue();
+
+        if self.config.accent_from_cover {
+            let art = self.music.current().map(crate::music::art);
+            let cover = art.and_then(|a| self.music.covers.get(&a)).and_then(|c| c.accent);
+            // `None` também é "ainda carregando": mantém a cor até a próxima chegar.
+            if cover.is_some() && cover != self.cover_accent {
+                self.cover_accent = cover;
+                self.restyle = true;
+            }
+        }
+
+        let epoch = crate::music::library::epoch();
+        if self.devices_epoch != epoch {
+            self.devices_epoch = epoch;
+            self.refresh_devices();
+        }
+        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
+        for name in self.sync.as_ref().map(|s| s.take_paired()).unwrap_or_default() {
+            self.refresh_devices();
+            self.toast(if pt { format!("{name} pareado") } else { format!("{name} paired") }, false);
+        }
+        use crate::music::Notice;
+        for n in self.music.take_notices() {
+            let (text, error) = match n {
+                Notice::Playback { title, error } => {
+                    crate::applog::error(&format!("tocar {title}: {error}"));
+                    (if pt { format!("Não foi possível tocar {title}") } else { format!("Couldn't play {title}") }, true)
+                }
+                Notice::GaveUp if pt => ("Várias músicas seguidas falharam. O disco delas está conectado?".into(), true),
+                Notice::GaveUp => ("Several songs failed in a row. Is their drive connected?".into(), true),
+                Notice::Imported(i) if pt => (
+                    format!("Trouxe do Lumen Music: {} músicas e {} playlists", i.tracks, i.playlists),
+                    false,
+                ),
+                Notice::Imported(i) => (
+                    format!("Brought from Lumen Music: {} songs and {} playlists", i.tracks, i.playlists),
+                    false,
+                ),
+                Notice::ImportFailed(e) if pt => (format!("Não consegui ler o Lumen Music: {e}"), true),
+                Notice::ImportFailed(e) => (format!("Couldn't read Lumen Music: {e}"), true),
+            };
+            self.toast(text, error);
+        }
+    }
+
+    /// Salva a configuração assim que o botão do mouse soltar.
+    pub fn save_soon(&mut self) {
+        self.config_dirty = true;
     }
 
     /// Sinaliza para a gravação de live parar e finalizar (remuxar o já baixado).
@@ -510,6 +660,7 @@ impl App {
                     {
                         self.db
                             .update_file_path(entry.id, &target.to_string_lossy());
+                        self.music.lib.set_path(&entry.file_path, &target.to_string_lossy());
                         moved += 1;
                     }
                 }
@@ -524,6 +675,19 @@ impl App {
 
     pub fn toast_undo(&mut self, text: impl Into<String>, history_id: i64) {
         self.push_toast(text.into(), false, Some(history_id));
+    }
+
+    /// Abre um arquivo baixado: música que está na biblioteca toca aqui mesmo; o
+    /// resto vai para o programa padrão do sistema.
+    pub fn open_media(&mut self, path: &str) {
+        let known = self.music.by_path(path).filter(|t| !t.missing).map(|t| t.id);
+        if let (Some(id), true) = (known, self.music.can_play()) {
+            let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
+            let all = self.music.tracks.iter().map(|t| t.id).collect();
+            self.music.play(id, all, if pt { "Biblioteca" } else { "Library" });
+        } else {
+            open::that(path).ok();
+        }
     }
 
     /// Remove um item do histórico. Se `delete_file`, move também o arquivo para a
@@ -551,20 +715,24 @@ impl App {
             );
             return;
         }
+        let in_library = self.music.by_path(path).map(|t| t.id);
+        if let Some(id) = in_library {
+            self.music.lib.set_missing(id, true);
+        }
         // Exclusão do arquivo em background: no Windows, mover para a Lixeira é
         // uma chamada COM do Explorer que pode levar segundos — na thread da UI
         // ela congela o app e impede excluir vários itens em sequência.
         // Preferir a Lixeira do SO (recuperável); só apagar de vez se falhar.
         let (trashed, deleted, failed) = if pt {
             (
-                "🗑 Item e arquivo enviados para a Lixeira",
-                "🗑 Item e arquivo excluídos",
+                "\u{e4a6} Item e arquivo enviados para a Lixeira",
+                "\u{e4a6} Item e arquivo excluídos",
                 "Removido do histórico, mas não foi possível excluir o arquivo",
             )
         } else {
             (
-                "🗑 Item and file sent to the Recycle Bin",
-                "🗑 Item and file deleted",
+                "\u{e4a6} Item and file sent to the Recycle Bin",
+                "\u{e4a6} Item and file deleted",
                 "Removed from history, but the file could not be deleted",
             )
         };
@@ -591,14 +759,14 @@ impl App {
         }
         let (trashed, deleted, failed) = if pt {
             (
-                "🗑 Pasta enviada para a Lixeira",
-                "🗑 Pasta excluída",
+                "\u{e4a6} Pasta enviada para a Lixeira",
+                "\u{e4a6} Pasta excluída",
                 "Removida da lista, mas não foi possível excluir a pasta do disco",
             )
         } else {
             (
-                "🗑 Folder sent to the Recycle Bin",
-                "🗑 Folder deleted",
+                "\u{e4a6} Folder sent to the Recycle Bin",
+                "\u{e4a6} Folder deleted",
                 "Removed from the list, but the folder could not be deleted from disk",
             )
         };
@@ -816,32 +984,52 @@ impl App {
     }
 
     pub fn open_tag_editor(&mut self, path: String) {
-        let t = crate::download::engine::read_audio_tags(&path);
-        self.tag_editor = Some(TagEditState {
-            path,
-            t,
-            detecting: false,
-        });
-    }
-
-    pub fn save_tags(&mut self) {
-        if let Some(ed) = &self.tag_editor {
-            match crate::download::engine::write_audio_tags(&ed.path, &ed.t) {
-                Ok(_) => self.toast("🏷 Tags salvas", false),
-                Err(e) => self.toast(&format!("Falha ao salvar tags: {}", e), true),
+        let mut t = crate::download::engine::read_audio_tags(&path);
+        // Arquivo sem tags: começa pelo que a biblioteca já mostra.
+        if let Some(known) = self.music.by_path(&path) {
+            for (tag, shown) in [(&mut t.title, &known.title), (&mut t.artist, &known.artist), (&mut t.album, &known.album)] {
+                if tag.trim().is_empty() {
+                    tag.clone_from(shown);
+                }
             }
         }
-        self.tag_editor = None;
+        if t.title.trim().is_empty() {
+            let stem = std::path::Path::new(&path).file_stem().unwrap_or_default();
+            t.title = stem.to_string_lossy().into_owned();
+        }
+        self.tag_editor = Some(TagEditState::new(path, t));
     }
 
-    pub fn detect_bpm_editor(&mut self) {
-        let Some(ed) = self.tag_editor.as_mut() else {
-            return;
-        };
-        let path = ed.path.clone();
+    pub fn save_tags(&mut self, ed: TagEditState) {
+        use crate::download::engine::{CoverEdit, write_audio_tags};
+        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
+        let saved = self.music.with_file_free(&ed.path, || {
+            write_audio_tags(&ed.path, &ed.t, &ed.cover).map_err(|e| e.to_string())
+        });
+        // O nome vale na biblioteca mesmo quando o formato não guarda etiquetas.
+        self.music.lib.update_tags(&ed.path, ed.t.title.trim(), ed.t.artist.trim(), ed.t.album.trim());
+        self.music.covers.forget(&crate::music::covers::Art::Track(ed.path.clone()));
+        match saved {
+            Ok(()) => self.toast(if pt { "\u{e478} Música atualizada" } else { "\u{e478} Song updated" }, false),
+            Err(e) => {
+                crate::applog::error(&format!("editar {}: {e}", ed.path));
+                let known = self.music.by_path(&ed.path).is_some();
+                let what = match (pt, known, matches!(ed.cover, CoverEdit::Keep)) {
+                    (true, true, true) => "Mudou só no Volumen: não consegui gravar no arquivo",
+                    (false, true, true) => "Changed in Volumen only: couldn't write to the file",
+                    (true, _, _) => "Não consegui gravar no arquivo, e a capa ficou como estava",
+                    (false, _, _) => "Couldn't write to the file, so the cover stayed as it was",
+                };
+                self.toast(format!("{what} ({e})"), true);
+            }
+        }
+    }
+
+    pub fn detect_bpm(&mut self, ed: &mut TagEditState) {
         let Some(eng) = self.engine.clone() else {
             return;
         };
+        let path = ed.path.clone();
         ed.detecting = true;
         let slot = self.bpm_result.clone();
         tokio::spawn(async move {
@@ -963,13 +1151,13 @@ impl App {
             let (msg, err) = match res {
                 Ok(n) => (
                     if pt {
-                        format!("✔ {} arquivo(s) exportado(s)", n)
+                        format!("\u{e184} {} arquivo(s) exportado(s)", n)
                     } else {
-                        format!("✔ {} file(s) exported", n)
+                        format!("\u{e184} {} file(s) exported", n)
                     },
                     false,
                 ),
-                Err(e) => (format!("✖ {}", e), true),
+                Err(e) => (format!("\u{e4f8} {}", e), true),
             };
             q.lock().unwrap().push((msg, err));
         });
@@ -984,11 +1172,11 @@ impl App {
             let Some(eng) = engine else { return };
             let (msg, err) = match eng.verify_integrity(&path).await {
                 Ok(()) => (
-                    (if pt { "✔ Arquivo íntegro" } else { "✔ File OK" }).to_string(),
+                    (if pt { "\u{e184} Arquivo íntegro" } else { "\u{e184} File OK" }).to_string(),
                     false,
                 ),
                 Err(e) => (
-                    format!("{} {}", if pt { "✖ Problema:" } else { "✖ Issue:" }, e),
+                    format!("{} {}", if pt { "\u{e4f8} Problema:" } else { "\u{e4f8} Issue:" }, e),
                     true,
                 ),
             };
@@ -1018,14 +1206,14 @@ impl App {
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    self.toast(format!("✔ Concluído: {}", name), false);
+                    self.toast(format!("\u{e184} Concluído: {}", name), false);
                 }
             }
             DownloadPhase::Failed(ref e) => {
                 let key = format!("err:{}", e);
                 if self.last_signaled.as_deref() != Some(key.as_str()) {
                     self.last_signaled = Some(key);
-                    self.toast(format!("✖ Falhou: {}", e), true);
+                    self.toast(format!("\u{e4f8} Falhou: {}", e), true);
                 }
             }
             _ => self.last_signaled = None,
@@ -1104,6 +1292,11 @@ impl App {
                     Ok(preview) => {
                         let mut op = op_ref.lock().unwrap();
                         op.title = preview.title.clone();
+                        // Link direto de imagem: guarda como é, venha da aba que vier.
+                        if let Some(ext) = preview.image {
+                            op.media_type = MediaType::Video;
+                            op.output_format = ext.to_string();
+                        }
                         let clean_title = if smart {
                             crate::download::engine::smart_clean_name(&preview.title)
                         } else {
@@ -1137,30 +1330,36 @@ impl App {
     }
 
     pub fn find_orphans(&mut self) {
+        const MAX_DEPTH: usize = 3;
+        let trashed: Vec<_> = ["music", "video", "convert"]
+            .iter()
+            .flat_map(|m| self.db.get_deleted_history(m, 9999))
+            .collect();
         let known: std::collections::HashSet<String> = self
             .db
             .all_active_history()
             .iter()
-            .chain(self.db.get_deleted_history("music", 9999).iter())
+            .chain(&trashed)
             .map(|e| e.file_path.to_lowercase())
+            // O que está na biblioteca também não é órfão.
+            .chain(self.music.tracks.iter().map(|t| t.path.to_lowercase()))
             .collect();
         let exts = [
             "mp4", "mkv", "webm", "avi", "mov", "mp3", "m4a", "flac", "opus", "ogg", "wav",
-            "aac", "jpg", "jpeg", "png", "webp", "gif", "pdf", "txt",
+            "aac", "aiff", "jpg", "jpeg", "png", "webp", "avif", "gif", "pdf", "txt",
         ];
         let mut found = Vec::new();
         let dir = self.config.default_download_dir.clone();
-        let mut stack = vec![dir];
-        let mut depth = 0;
-        while let Some(d) = stack.pop() {
+        let mut stack = vec![(dir, 0)];
+        while let Some((d, depth)) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&d) else {
                 continue;
             };
             for entry in rd.flatten() {
                 let p = entry.path();
                 if p.is_dir() {
-                    if depth < 2 {
-                        stack.push(p);
+                    if depth < MAX_DEPTH {
+                        stack.push((p, depth + 1));
                     }
                 } else if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
                     if exts.contains(&ext.to_lowercase().as_str())
@@ -1170,7 +1369,6 @@ impl App {
                     }
                 }
             }
-            depth += 1;
         }
         found.sort();
         found.truncate(500);
@@ -1181,7 +1379,11 @@ impl App {
         if let Some((url, mt)) = self.last_download.clone() {
             self.start_url_download(url, mt);
         } else {
-            self.toast("Nenhum download recente para repetir.", true);
+            self.toast(if self.config.lang == crate::ui::i18n::Lang::Pt {
+                "Nenhum download recente para repetir."
+            } else {
+                "No recent download to repeat."
+            }, true);
         }
     }
 
@@ -1418,33 +1620,17 @@ impl App {
         }
     }
 
-    pub fn setup_style(ctx: &egui::Context) {
-        crate::ui::theme::apply(ctx);
+    pub fn system_is_dark(&self) -> bool {
+        self.system_dark
     }
 
-    pub fn setup_fonts(ctx: &egui::Context) {
-        let mut fonts = egui::FontDefinitions::default();
-        let mut added: Vec<String> = Vec::new();
-        let candidates = [
-            ("segoe_symbol", "C:/Windows/Fonts/seguisym.ttf"),
-            ("segoe_emoji", "C:/Windows/Fonts/seguiemj.ttf"),
-        ];
-        for (name, path) in candidates {
-            if let Ok(bytes) = std::fs::read(path) {
-                fonts
-                    .font_data
-                    .insert(name.to_string(), egui::FontData::from_owned(bytes));
-                added.push(name.to_string());
-            }
-        }
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            if let Some(list) = fonts.families.get_mut(&family) {
-                for name in &added {
-                    list.push(name.clone());
-                }
-            }
-        }
-        ctx.set_fonts(fonts);
+    /// Cores que valem agora: tema escolhido, destaque do usuário e, se ligado, a
+    /// cor da capa do que está tocando.
+    pub fn apply_theme(&mut self, ctx: &egui::Context) {
+        crate::ui::theme::set_compact(self.config.compact_ui);
+        let cover = self.cover_accent;
+        let dark = self.system_dark;
+        crate::ui::theme::activate(ctx, self.config.colors(dark, cover));
     }
 
     /// Nova tentativa de iniciar o motor, a partir da tela de erro.
@@ -1453,7 +1639,7 @@ impl App {
         self.engine_spawned.store(false, Ordering::Relaxed);
     }
 
-    fn render_loading(&mut self, ctx: &egui::Context) {
+    fn render_loading(&mut self, root: &mut egui::Ui) {
         use crate::ui::theme;
         let s = crate::ui::i18n::s(self.config.lang);
         let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
@@ -1461,14 +1647,16 @@ impl App {
         let mut retry = false;
         let mut open_log = false;
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(theme::bg_app()))
-            .show(ctx, |ui: &mut egui::Ui| {
+            .frame(egui::Frame::NONE.fill(theme::bg_app()))
+            .show(root, |ui: &mut egui::Ui| {
+                crate::ui::titlebar::strip(ui, None);
+                crate::ui::titlebar::chrome(ui.ctx(), pt);
                 ui.add_space(ui.available_height() * 0.38);
                 ui.vertical_centered(|ui: &mut egui::Ui| {
                     ui.label(
                         egui::RichText::new("◆ Lumen")
                             .size(34.0)
-                            .strong()
+                            .family(crate::ui::theme::bold())
                             .color(theme::accent()),
                     );
                     ui.add_space(6.0);
@@ -1530,10 +1718,14 @@ impl App {
         }
     }
 
-    pub fn update(&mut self, ctx: &egui::Context) {
-        let want_compact = self.config.compact_ui;
-        if crate::ui::theme::is_compact() != want_compact {
-            crate::ui::theme::set_compact(want_compact);
+    pub fn update(&mut self, root: &mut egui::Ui) {
+        let ctx = &root.ctx().clone();
+        if crate::ui::theme::is_compact() != self.config.compact_ui {
+            self.restyle = true;
+        }
+        let system_dark = ctx.system_theme() != Some(egui::Theme::Light);
+        if system_dark != self.system_dark {
+            self.system_dark = system_dark;
             self.restyle = true;
         }
 
@@ -1550,20 +1742,14 @@ impl App {
         }
 
         if !self.style_set {
-            crate::ui::theme::set_light(self.config.theme == crate::config::settings::Theme::Light);
-            crate::ui::theme::set_high_contrast(self.config.high_contrast);
-            crate::ui::theme::set_compact(self.config.compact_ui);
-            Self::setup_fonts(ctx);
-            Self::setup_style(ctx);
+            crate::ui::theme::install_fonts(ctx);
             self.style_set = true;
+            self.restyle = true;
         }
 
         if self.restyle {
             self.restyle = false;
-            crate::ui::theme::set_light(self.config.theme == crate::config::settings::Theme::Light);
-            crate::ui::theme::set_high_contrast(self.config.high_contrast);
-            crate::ui::theme::set_compact(self.config.compact_ui);
-            Self::setup_style(ctx);
+            self.apply_theme(ctx);
         }
 
         self.adjust_to_monitor(ctx);
@@ -1572,7 +1758,7 @@ impl App {
         if self.engine.is_none() {
             self.ensure_engine();
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
-            self.render_loading(ctx);
+            self.render_loading(root);
             return;
         }
 
@@ -1588,6 +1774,31 @@ impl App {
             self.auto_check_app_update();
         }
 
+        if self.active_tab.id() != self.config.last_tab {
+            self.config.last_tab = self.active_tab.id().to_string();
+            self.config.save();
+        }
+
+        self.load_ready_thumbs(ctx);
+        self.load_wm_preview(ctx);
+        self.load_bpm_result();
+        self.update_toasts();
+        let updating_app = matches!(
+            *self.app_update.lock().unwrap(),
+            crate::updater::UpdateState::Checking | crate::updater::UpdateState::Downloading { .. }
+        );
+        if self.queue.has_active()
+            || updating_app
+            || *self.update_status.lock().unwrap() == UpdateStatus::Running
+            || !self.toasts.is_empty()
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+
+        dashboard::render(self, root);
+    }
+
+    fn pump_queue(&mut self) {
         if let Some(engine) = self.engine.clone() {
             let db_path = self.config.db_path();
             let subs = if self.config.subtitles {
@@ -1625,29 +1836,6 @@ impl App {
             self.queue_sig = sig;
             self.queue.save(&Self::queue_path());
         }
-
-        if self.active_tab.id() != self.config.last_tab {
-            self.config.last_tab = self.active_tab.id().to_string();
-            self.config.save();
-        }
-
-        self.load_ready_thumbs(ctx);
-        self.load_wm_preview(ctx);
-        self.load_bpm_result();
-        self.update_toasts();
-        let updating_app = matches!(
-            *self.app_update.lock().unwrap(),
-            crate::updater::UpdateState::Checking | crate::updater::UpdateState::Downloading { .. }
-        );
-        if self.queue.has_active()
-            || updating_app
-            || *self.update_status.lock().unwrap() == UpdateStatus::Running
-            || !self.toasts.is_empty()
-        {
-            ctx.request_repaint_after(std::time::Duration::from_millis(300));
-        }
-
-        dashboard::render(self, ctx);
     }
 
     /// Verificação automática de nova versão do app: no máximo 1×/dia.
@@ -1804,9 +1992,25 @@ impl App {
             i.raw
                 .dropped_files
                 .iter()
-                .filter_map(|f| f.path.clone())
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
+        if dropped.is_empty() {
+            return;
+        }
+        // Áudio ou pasta solto numa tela de música entra na biblioteca; no resto do
+        // app, e para os outros tipos, abre o conversor como sempre.
+        let musical = |p: &PathBuf| p.is_dir() || crate::music::scan::is_audio(p);
+        if crate::ui::player_ui::accepts_drop(self.active_tab) && dropped.iter().all(musical) {
+            let files = dropped
+                .iter()
+                .flat_map(|p| if p.is_dir() { crate::music::scan::find_audio(p) } else { vec![p.clone()] })
+                .collect();
+            let playlist = self.lib.open_playlist.filter(|_| self.active_tab == Tab::Playlists);
+            self.music.add_files(files, playlist, ctx);
+            return;
+        }
         if let Some(path) = dropped.into_iter().next() {
             self.active_tab = Tab::Converter;
             crate::ui::converter_tab::configure_for_file(self, path);
@@ -1831,9 +2035,10 @@ impl App {
         }
 
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
-            self.fullscreen = !self.fullscreen;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            self.set_fullscreen(ctx, !self.fullscreen);
         }
+
+        crate::ui::player_ui::shortcuts(self, ctx);
 
         let (cycle_next, cycle_prev) = ctx.input(|i| {
             let t = i.modifiers.command && i.key_pressed(egui::Key::Tab);
@@ -1850,7 +2055,7 @@ impl App {
             while !TAB_ORDER[next].visible() && next != cur {
                 next = (next + step) % n;
             }
-            self.active_tab = TAB_ORDER[next];
+            self.go(TAB_ORDER[next]);
         }
 
         ctx.input(|i| {
@@ -1875,10 +2080,14 @@ impl App {
         });
 
         if let Some(tab) = new_tab {
-            self.active_tab = tab;
+            self.go(tab);
         }
 
-        if escape {
+        if escape && self.player_ui.fullscreen {
+            self.player_ui.fullscreen = false;
+        } else if escape && !self.lib.selected.is_empty() {
+            self.lib.selected.clear();
+        } else if escape {
             let phase = self.operation.lock().unwrap().phase.clone();
             match phase {
                 DownloadPhase::Fetching | DownloadPhase::Downloading(_) => self.cancel_operation(),
@@ -1910,8 +2119,14 @@ impl App {
     }
 
     fn persist_window_size(&mut self, ctx: &egui::Context) {
-        let size = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
-        if let Some(sz) = size {
+        let (size, maximized) = ctx.input(|i| {
+            (i.viewport().inner_rect.map(|r| r.size()), i.viewport().maximized.unwrap_or(false))
+        });
+        if maximized != self.config.maximized && !self.fullscreen {
+            self.config.maximized = maximized;
+            self.config_dirty = true;
+        }
+        if let Some(sz) = size.filter(|_| !maximized && !self.fullscreen) {
             if let Some((tw, th, until)) = self.pending_window_size {
                 if ((sz.x - tw).abs() <= 2.0 && (sz.y - th).abs() <= 2.0)
                     || std::time::Instant::now() >= until
@@ -1927,20 +2142,20 @@ impl App {
                 {
                     self.config.win_w = sz.x;
                     self.config.win_h = sz.y;
-                    self.win_dirty = true;
+                    self.config_dirty = true;
                 }
             }
         }
-        if self.win_dirty && !ctx.input(|i| i.pointer.any_down()) {
+        if self.config_dirty && !ctx.input(|i| i.pointer.any_down()) {
             self.config.save();
-            self.win_dirty = false;
+            self.config_dirty = false;
         }
     }
 
     /// Recalcula tamanho da janela e `ui_scale` no primeiro frame e sempre
     /// que o monitor mudar (troca para TV, etc.).
     fn adjust_to_monitor(&mut self, ctx: &egui::Context) {
-        if self.fullscreen {
+        if self.fullscreen || self.config.maximized {
             return;
         }
         let Some(mon) = ctx.input(|i| i.viewport().monitor_size) else {
@@ -1993,11 +2208,20 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.update(ctx);
+    /// Continua sendo chamado com a janela minimizada; `ui`, não.
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.background(ctx, frame);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.update(ui);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.music.save();
+        if self.config_dirty {
+            self.config.save();
+        }
         // Encerra downloads/gravações em andamento (mata yt-dlp + ffmpeg filhos),
         // senão processos órfãos seguram os pipes e travam o encerramento do app.
         if let Some(eng) = &self.engine {
@@ -2056,20 +2280,34 @@ pub fn make_qr_texture(ctx: &egui::Context, data: &str) -> Option<egui::TextureH
     Some(ctx.load_texture("qr_code", img, egui::TextureOptions::NEAREST))
 }
 
+/// O símbolo da marca em branco: quem desenha pinta com a cor do tema.
 pub fn load_brand_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let bytes = include_bytes!("../assets/LogoOficialLumenStreamTransparente2.png");
-    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-    let (w, h) = img.dimensions();
-    let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &img);
-    Some(ctx.load_texture("brand_logo", color, egui::TextureOptions::LINEAR))
+    load_logo(ctx, "brand_logo", include_bytes!("../assets/brand/simbolo-mascara.png"), 408)
+}
+
+/// O nome no letreiro da marca, também em branco.
+pub fn load_wordmark_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    load_logo(ctx, "brand_wordmark", include_bytes!("../assets/brand/palavra-mascara.png"), 484)
 }
 
 pub fn load_connection_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let bytes = include_bytes!("../assets/LUMEN CONNECTION.png");
-    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-    let (w, h) = img.dimensions();
-    let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &img);
-    Some(ctx.load_texture("lumen_connection_logo", color, egui::TextureOptions::LINEAR))
+    load_logo(ctx, "lumen_connection_logo", bytes, 128)
+}
+
+/// Reduz antes de subir: a arte original passa do limite de textura de placas
+/// antigas (2048), e desenhada pequena sem mipmap fica serrilhada.
+fn load_logo(ctx: &egui::Context, name: &str, bytes: &[u8], max: u32) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = img.resize(max, max, image::imageops::FilterType::Lanczos3).to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, &img);
+    // Com mipmap, a mesma textura fica limpa na barra lateral e nas boas-vindas.
+    let opts = egui::TextureOptions {
+        mipmap_mode: Some(egui::TextureFilter::Linear),
+        ..egui::TextureOptions::LINEAR
+    };
+    Some(ctx.load_texture(name, color, opts))
 }
 
 pub fn load_texture_from_file(

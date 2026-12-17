@@ -1,7 +1,16 @@
 use crate::app::{App, UpdateStatus};
-use crate::config::settings::{ConvertEngine, Theme};
+use crate::config::settings::ConvertEngine;
 use crate::ui::i18n::Lang;
 use crate::ui::theme;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Section {
+    #[default]
+    Look,
+    Library,
+    Downloads,
+    System,
+}
 
 pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     let s = crate::ui::i18n::s(app.config.lang);
@@ -9,40 +18,66 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     theme::page_header(ui, s.settings_title, s.settings_subtitle);
     ui.add_space(20.0);
 
-    let mut changed = false;
-
-    let ncols = if ui.available_width() > 980.0 { 2 } else { 1 };
-    let right_idx = if ncols == 2 { 1 } else { 0 };
-
-    // Cada coluna flui por conta própria, e não em linhas casadas: um cartão
-    // começa logo abaixo do anterior *da mesma coluna*. Alinhar por linhas faria
-    // a coluna toda esperar pelo cartão mais alto da linha, abrindo um vão morto
-    // embaixo do mais baixo (Idioma/Tema vs. Organizar).
-    ui.columns(ncols, |cols| {
-        let left = &mut cols[0];
-        card_language_theme(left, app, &mut changed);
-        left.add_space(16.0);
-        card_accessibility(left, app, &mut changed);
-        left.add_space(16.0);
-        card_defaults(left, app, &mut changed);
-
-        let right = &mut cols[right_idx];
-        if ncols == 1 {
-            right.add_space(16.0);
+    let pt = app.config.lang == Lang::Pt;
+    ui.horizontal_wrapped(|ui| {
+        for (section, label) in [
+            (Section::Look, if pt { "Aparência" } else { "Appearance" }),
+            (Section::Library, if pt { "Música e celular" } else { "Music and phone" }),
+            (Section::Downloads, "Downloads"),
+            (Section::System, if pt { "Sistema" } else { "System" }),
+        ] {
+            if ui.add(theme::choice(label, app.settings_section == section)).clicked() {
+                app.settings_section = section;
+            }
         }
-        card_organize(right, app, &mut changed);
-        right.add_space(16.0);
-        card_convert_engine(right, app, &mut changed);
-        right.add_space(16.0);
-        card_maintenance(right, app, &mut changed);
-        right.add_space(16.0);
-        crate::ui::update_ui::settings_card(right, app, &mut changed);
     });
-
-    ui.add_space(24.0);
-    ui.separator();
     ui.add_space(16.0);
-    crate::ui::stats_tab::render(app, ctx, ui);
+
+    let mut changed = false;
+    // Cada coluna flui por conta própria: um cartão começa logo abaixo do anterior
+    // da mesma coluna. Numa coluna só, a da direita continua a da esquerda.
+    let ncols = if ui.available_width() > 900.0 { 2 } else { 1 };
+    match app.settings_section {
+        Section::Look => {
+            crate::ui::appearance::render(app, ui);
+            ui.add_space(16.0);
+            ui.columns(ncols, |cols| {
+                card_language(&mut cols[0], app, &mut changed);
+                if ncols == 1 {
+                    cols[0].add_space(16.0);
+                }
+                card_accessibility(&mut cols[ncols - 1], app, &mut changed);
+            });
+        }
+        Section::Library => ui.columns(ncols, |cols| {
+            crate::ui::music_settings::library_card(app, ctx, &mut cols[0]);
+            if ncols == 1 {
+                cols[0].add_space(16.0);
+            }
+            crate::ui::music_settings::sync_card(app, ctx, &mut cols[ncols - 1]);
+        }),
+        Section::Downloads => ui.columns(ncols, |cols| {
+            card_defaults(&mut cols[0], app, &mut changed);
+            let right = &mut cols[ncols - 1];
+            if ncols == 1 {
+                right.add_space(16.0);
+            }
+            card_organize(right, app, &mut changed);
+            right.add_space(16.0);
+            card_convert_engine(right, app, &mut changed);
+        }),
+        Section::System => {
+            ui.columns(ncols, |cols| {
+                card_maintenance(&mut cols[0], app, &mut changed);
+                if ncols == 1 {
+                    cols[0].add_space(16.0);
+                }
+                crate::ui::update_ui::settings_card(&mut cols[ncols - 1], app, &mut changed);
+            });
+            ui.add_space(24.0);
+            crate::ui::stats_tab::render(app, ctx, ui);
+        }
+    }
 
     ui.add_space(16.0);
     ui.label(
@@ -60,7 +95,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     }
 }
 
-fn card_language_theme(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
+fn card_language(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
     let s = crate::ui::i18n::s(app.config.lang);
     theme::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
@@ -68,23 +103,8 @@ fn card_language_theme(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             ui.label(s.settings_language);
             for (lang, label) in [(Lang::Pt, "Português"), (Lang::En, "English")] {
                 let selected = app.config.lang == lang;
-                let fill = if selected { theme::accent() } else { theme::bg_card() };
-                if ui.add(egui::Button::new(label).fill(fill)).clicked() && !selected {
+                if ui.add(theme::choice(label, selected)).clicked() && !selected {
                     app.config.lang = lang;
-                    *changed = true;
-                }
-            }
-        });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(s.settings_theme);
-            for (th, label) in [(Theme::Dark, s.theme_dark), (Theme::Light, s.theme_light)] {
-                let selected = app.config.theme == th;
-                let fill = if selected { theme::accent() } else { theme::bg_card() };
-                if ui.add(egui::Button::new(label).fill(fill)).clicked() && !selected {
-                    app.config.theme = th;
-                    theme::set_light(th == Theme::Light);
-                    theme::apply(ui.ctx());
                     *changed = true;
                 }
             }
@@ -99,8 +119,8 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.label(
             egui::RichText::new(if pt { "Acessibilidade" } else { "Accessibility" })
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(8.0);
         let mut auto = app.config.auto_ui_scale;
@@ -151,8 +171,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             .changed()
         {
             app.config.high_contrast = hc;
-            theme::set_high_contrast(hc);
-            theme::apply(ui.ctx());
+            app.restyle = true;
             *changed = true;
         }
         ui.add_space(6.0);
@@ -162,8 +181,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             .changed()
         {
             app.config.compact_ui = compact;
-            theme::set_compact(compact);
-            theme::apply(ui.ctx());
+            app.restyle = true;
             *changed = true;
         }
         ui.add_space(6.0);
@@ -207,8 +225,8 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.label(
             egui::RichText::new(s.settings_defaults)
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(10.0);
 
@@ -223,7 +241,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 *changed = true;
             }
             if ui
-                .add(egui::Button::new(egui::RichText::new("📁").color(egui::Color32::WHITE)).fill(theme::accent()))
+                .add(egui::Button::new(egui::RichText::new("\u{e24a}").color(theme::on_accent())).fill(theme::accent()))
                 .clicked()
             {
                 if let Some(picked) = rfd::FileDialog::new().pick_folder() {
@@ -242,7 +260,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             .collect();
         *changed |= format_row(ui, s.settings_video_format, &video_formats, &mut app.config.video_format);
         ui.add_space(6.0);
-        *changed |= format_row(ui, s.settings_quality, &[("best", "best"), ("high", "high"), ("medium", "medium")], &mut app.config.quality);
+        *changed |= format_row(ui, s.settings_quality, &["best", "high", "medium"].map(|q| (q, crate::ui::i18n::quality(pt, q))), &mut app.config.quality);
         ui.add_space(10.0);
 
         ui.label(s.settings_max_history);
@@ -271,7 +289,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.label(
             egui::RichText::new("%(title)s · %(uploader)s")
                 .color(theme::text_faint())
-                .size(11.0),
+                .size(12.0),
         );
         if ui
             .checkbox(
@@ -288,7 +306,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         }
         ui.add_space(10.0);
 
-        if ui.checkbox(&mut app.config.subtitles, s.settings_subtitles).changed() {
+        if theme::check(ui, &mut app.config.subtitles, s.settings_subtitles).changed() {
             *changed = true;
         }
         if app.config.subtitles {
@@ -352,8 +370,7 @@ fn card_organize(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 ("channel", s.org_channel),
             ] {
                 let sel = app.config.organize_by == val;
-                let fill = if sel { theme::accent() } else { theme::bg_card() };
-                if ui.add(egui::Button::new(label).fill(fill)).clicked() && !sel {
+                if ui.add(theme::choice(label, sel)).clicked() && !sel {
                     app.config.organize_by = val.to_string();
                     *changed = true;
                 }
@@ -380,7 +397,7 @@ fn card_organize(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                     *changed = true;
                 }
                 if ui
-                    .add(egui::Button::new(egui::RichText::new("📁").color(egui::Color32::WHITE)).fill(theme::accent()))
+                    .add(egui::Button::new(egui::RichText::new("\u{e24a}").color(theme::on_accent())).fill(theme::accent()))
                     .clicked()
                 {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
@@ -404,8 +421,8 @@ fn card_convert_engine(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 "Document conversion engine"
             })
             .color(theme::text_muted())
-            .size(11.0)
-            .strong(),
+            .size(12.0)
+            .family(theme::bold()),
         );
         ui.add_space(4.0);
         ui.label(
@@ -415,7 +432,7 @@ fn card_convert_engine(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 "How docx/xlsx/pptx become PDF. Higher fidelity uses Office/LibreOffice; pure Rust is light and dependency-free."
             })
             .color(theme::text_faint())
-            .size(11.0),
+            .size(12.0),
         );
         ui.add_space(8.0);
 
@@ -493,7 +510,7 @@ fn card_convert_engine(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 ui.label(
                     egui::RichText::new(detail)
                         .color(theme::text_faint())
-                        .size(10.0),
+                        .size(12.0),
                 );
             });
             ui.add_space(2.0);
@@ -503,9 +520,9 @@ fn card_convert_engine(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             ui.add_space(4.0);
             if ui
                 .link(if pt {
-                    "↗ Instalar LibreOffice (grátis) para maior fidelidade"
+                    "\u{e092} Instalar LibreOffice (grátis) para maior fidelidade"
                 } else {
-                    "↗ Install LibreOffice (free) for higher fidelity"
+                    "\u{e092} Install LibreOffice (free) for higher fidelity"
                 })
                 .clicked()
             {
@@ -532,8 +549,8 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.label(
             egui::RichText::new(s.settings_maintenance)
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(10.0);
 
@@ -552,27 +569,29 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 UpdateStatus::Idle => {
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(
-                                "Mantém o download funcionando quando o YouTube muda.",
-                            )
+                            egui::RichText::new(if pt {
+                                "Mantém o download funcionando quando o YouTube muda."
+                            } else {
+                                "Keeps downloads working when YouTube changes."
+                            })
                             .color(theme::text_faint()),
                         )
-                        .wrap(true),
+                        .wrap(),
                     );
                 }
                 UpdateStatus::Running => {
-                    ui.add(egui::Spinner::new().color(theme::accent()));
-                    ui.label(egui::RichText::new("Atualizando...").color(theme::text_muted()));
+                    ui.add(egui::Spinner::new().color(theme::accent_text()));
+                    ui.label(egui::RichText::new(if pt { "Atualizando..." } else { "Updating..." }).color(theme::text_muted()));
                 }
                 UpdateStatus::Done(_) => {
-                    ui.label(egui::RichText::new("✔ yt-dlp atualizado!").color(theme::accent()));
+                    ui.label(egui::RichText::new(if pt { "\u{e184} yt-dlp atualizado!" } else { "\u{e184} yt-dlp updated!" }).color(theme::accent_text()));
                 }
                 UpdateStatus::Error(e) => {
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(format!("Falha: {}", e)).color(theme::danger()),
+                            egui::RichText::new(format!("{}: {}", if pt { "Falha" } else { "Failed" }, e)).color(theme::danger()),
                         )
-                        .wrap(true),
+                        .wrap(),
                     );
                 }
             }
@@ -597,16 +616,16 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.label(
             egui::RichText::new(if pt { "Cache & dados" } else { "Cache & data" })
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(theme::ghost_button(if pt {
-                    "🧹 Limpar temporários"
+                    "\u{ec54} Limpar temporários"
                 } else {
-                    "🧹 Clear temp files"
+                    "\u{ec54} Clear temp files"
                 }))
                 .clicked()
             {
@@ -614,9 +633,9 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             }
             if ui
                 .add(theme::ghost_button(if pt {
-                    "📦 Arquivar antigos (>30d)"
+                    "\u{e390} Arquivar antigos (>30d)"
                 } else {
-                    "📦 Archive old (>30d)"
+                    "\u{e390} Archive old (>30d)"
                 }))
                 .clicked()
             {
@@ -624,9 +643,9 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             }
             if ui
                 .add(theme::ghost_button(if pt {
-                    "♻ Reinstalar dependências"
+                    "\u{e75a} Reinstalar dependências"
                 } else {
-                    "♻ Reinstall dependencies"
+                    "\u{e75a} Reinstall dependencies"
                 }))
                 .clicked()
             {
@@ -634,9 +653,9 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             }
             if ui
                 .add(theme::ghost_button(if pt {
-                    "🔍 Procurar arquivos órfãos"
+                    "\u{e30c} Procurar arquivos órfãos"
                 } else {
-                    "🔍 Find orphan files"
+                    "\u{e30c} Find orphan files"
                 }))
                 .clicked()
             {
@@ -695,8 +714,7 @@ fn format_row(ui: &mut egui::Ui, label: &str, options: &[(&str, &str)], value: &
     ui.horizontal(|ui| {
         for (value_id, label) in options {
             let selected = value == *value_id;
-            let fill = if selected { theme::accent() } else { theme::bg_card() };
-            if ui.add(egui::Button::new(*label).fill(fill)).clicked() && !selected {
+            if ui.add(theme::choice(*label, selected)).clicked() && !selected {
                 *value = (*value_id).to_string();
                 changed = true;
             }

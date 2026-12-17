@@ -22,30 +22,54 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             ("Como baixar um vídeo ou música?",
              "Cole o link na aba Baixar Vídeo/Música e clique em Download. Você pode ajustar nome, pasta, formato e qualidade antes de confirmar."),
             ("O download falhou. O que fazer?",
-             "Em Configurações → Manutenção, clique em \"Atualizar yt-dlp\" (o YouTube muda com frequência). Veja também o \"Modo de diagnóstico\" e o log."),
+             "Em Configurações → Sistema, clique em \"Atualizar yt-dlp\" (o YouTube muda com frequência). Veja também o \"Modo de diagnóstico\" e o log."),
             ("Como baixar de uma playlist?",
-             "Cole o link da playlist na aba Fila e escolha o tipo (Música/Vídeo). A fila expande em todos os itens."),
+             "Cole o link da playlist na Fila de downloads e escolha o tipo (Música/Vídeo). A fila expande em todos os itens."),
             ("Como transcrever um vídeo?",
              "Use o botão Transcrever nas abas Vídeo/Música, ou no Converter para um arquivo local. Na 1ª vez o Whisper é baixado (~150 MB)."),
             ("Onde ficam os arquivos?",
              "Na pasta de download padrão (defina em Configurações ou na aba Pastas). Cada item do histórico tem \"abrir arquivo/pasta\"."),
+            ("Como pôr minhas músicas na biblioteca?",
+             "Em Músicas, clique em Adicionar pasta ou arraste os arquivos para a janela. O que você baixar como música entra sozinho."),
+            ("Cadê o Lumen Stream?",
+             concat!("É este app. O nome, o símbolo e as cores mudaram para ", brand!(), ". Seus arquivos, histórico e configurações continuam iguais, no mesmo lugar.")),
+            ("Eu usava o Lumen Music. Perdi algo?",
+             concat!("Não. Na primeira abertura o ", brand!(), " copia músicas, playlists, curtidas e celulares pareados. Os dados do Lumen Music continuam onde estavam.")),
+            ("Como levar as músicas para o celular?",
+             "Em Configurações → Música e celular, ligue a sincronização e clique em Parear um celular. Os dois precisam estar na mesma rede Wi-Fi."),
+            ("Por que só algumas playlists aparecem na lateral?",
+             "A lateral mostra só as que você fixou. Para fixar ou tirar, clique com o botão direito na playlist (ou no “…” dentro dela) e escolha Fixar na barra lateral. Todas continuam em Playlists."),
+            ("Como mudar o nome ou a capa de uma música?",
+             "Clique com o botão direito na música e escolha Editar música e capa, ou use o lápis na barra do player. As mudanças vão para o próprio arquivo; se o formato não aceitar etiquetas, mudam só no app."),
             ("Funciona offline?",
-             "A conversão de arquivos locais e o PDF funcionam offline. Downloads precisam de internet."),
+             "Sua biblioteca, a conversão de arquivos locais e o PDF funcionam offline. Downloads precisam de internet."),
         ]
     } else {
         &[
             ("How do I download a video or song?",
              "Paste the link in the Download Video/Music tab and click Download. You can adjust name, folder, format and quality before confirming."),
             ("A download failed. What now?",
-             "In Settings → Maintenance, click \"Update yt-dlp\" (YouTube changes often). Also check diagnostics and the log."),
+             "In Settings → System, click \"Update yt-dlp\" (YouTube changes often). Also check diagnostics and the log."),
             ("How do I download a playlist?",
-             "Paste the playlist link in the Queue tab and pick the type (Music/Video). The queue expands into all items."),
+             "Paste the playlist link in the Download queue and pick the type (Music/Video). The queue expands into all items."),
             ("How do I transcribe a video?",
              "Use the Transcribe button in the Video/Music tabs, or in Converter for a local file. Whisper is downloaded on first use (~150 MB)."),
             ("Where are the files?",
              "In the default download folder (set in Settings or the Folders tab). Each history item has open file/folder."),
+            ("How do I add my songs to the library?",
+             "In Songs, click Add folder or drop files on the window. Music you download joins on its own."),
+            ("Where did Lumen Stream go?",
+             concat!("It is this app. The name, symbol and colours changed to ", brand!(), ". Your files, history and settings are the same, in the same place.")),
+            ("I used Lumen Music. Did I lose anything?",
+             concat!("No. On first run ", brand!(), " copies songs, playlists, likes and paired phones. Lumen Music's data stays where it was.")),
+            ("How do I take my songs to my phone?",
+             "In Settings → Music and phone, turn sync on and click Pair a phone. Both must be on the same Wi-Fi."),
+            ("Why do only some playlists show in the sidebar?",
+             "The sidebar shows only the ones you pin. To pin or unpin, right-click the playlist (or use “…” inside it) and choose Pin to sidebar. They all stay in Playlists."),
+            ("How do I change a song's name or cover?",
+             "Right-click the song and choose Edit song and cover, or use the pencil in the player bar. Changes go into the file itself; if the format can't hold tags, they change in the app only."),
             ("Does it work offline?",
-             "Local file conversion and PDF work offline. Downloads need internet."),
+             "Your library, local file conversion and PDF work offline. Downloads need internet."),
         ]
     };
 
@@ -54,13 +78,13 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new("FAQ")
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(6.0);
         for (q, a) in faq {
             egui::CollapsingHeader::new(egui::RichText::new(*q).color(theme::text()))
-                .id_source(*q)
+                .id_salt(*q)
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new(*a).color(theme::text_muted()).size(13.0));
                 });
@@ -74,14 +98,19 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(if pt { "Atalhos de teclado" } else { "Keyboard shortcuts" })
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(6.0);
         let shortcuts: &[(&str, &str)] = &[
             ("Ctrl + 1..7", if pt { "Ir para uma aba" } else { "Go to a tab" }),
             ("Ctrl + Tab", if pt { "Próxima aba / anterior (+Shift)" } else { "Next tab / previous (+Shift)" }),
-            ("Ctrl + K", if pt { "Paleta de comandos" } else { "Command palette" }),
+            ("Ctrl + K", if pt { "Buscar músicas, playlists e ações" } else { "Search songs, playlists and actions" }),
+            (if pt { "Espaço" } else { "Space" }, if pt { "Tocar / pausar" } else { "Play / pause" }),
+            ("Ctrl + ← →", if pt { "Música anterior / próxima" } else { "Previous / next song" }),
+            ("Ctrl + ↑ ↓", "Volume"),
+            ("Ctrl + L", if pt { "Curtir a música tocando" } else { "Like the song playing" }),
+            ("F11", if pt { "Tela cheia" } else { "Full screen" }),
             ("Tab", if pt { "Navegar entre campos" } else { "Move between fields" }),
             ("Enter", if pt { "Baixar (campo de URL)" } else { "Download (URL field)" }),
             ("Esc", if pt { "Cancelar / fechar diálogo" } else { "Cancel / close dialog" }),
@@ -90,7 +119,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 ui.add_sized(
                     egui::vec2(120.0, 18.0),
-                    egui::Label::new(egui::RichText::new(*k).color(theme::accent()).monospace()),
+                    egui::Label::new(egui::RichText::new(*k).color(theme::accent_text()).monospace()),
                 );
                 ui.label(egui::RichText::new(*d).color(theme::text_muted()).size(13.0));
             });
@@ -111,11 +140,11 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             ui.label(
                 egui::RichText::new(if pt { "Dependências" } else { "Dependencies" })
                     .color(theme::text_muted())
-                    .size(11.0)
-                    .strong(),
+                    .size(12.0)
+                    .family(theme::bold()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(theme::ghost_button(if pt { "↻ Verificar" } else { "↻ Check" })).clicked() {
+                if ui.add(theme::ghost_button(if pt { "\u{e036} Verificar" } else { "\u{e036} Check" })).clicked() {
                     do_refresh = true;
                 }
             });
@@ -154,19 +183,19 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(if pt { "Suporte" } else { "Support" })
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add(theme::accent_button(if pt { "🐞 Reportar bug" } else { "🐞 Report a bug" }))
+                .add(theme::accent_button(if pt { "\u{e5f4} Reportar bug" } else { "\u{e5f4} Report a bug" }))
                 .clicked()
             {
                 report = true;
             }
             if ui
-                .add(theme::ghost_button(if pt { "💡 Enviar sugestão" } else { "💡 Send a suggestion" }))
+                .add(theme::ghost_button(if pt { "\u{e2dc} Enviar sugestão" } else { "\u{e2dc} Send a suggestion" }))
                 .clicked()
             {
                 suggest = true;
@@ -186,7 +215,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 "\"Report a bug\" and \"Send a suggestion\" open a new GitHub issue with a template."
             })
             .color(theme::text_faint())
-            .size(11.0),
+            .size(12.0),
         );
     });
 

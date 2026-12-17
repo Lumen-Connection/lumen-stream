@@ -27,12 +27,15 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart("v")   # tag v1.0.0 -> 1.0.0
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=$version installer.iss
+          # As versões de antes da troca de nome procuram o instalador antigo:
+          # sem esta cópia, ninguém sai da 1.x.
+          Copy-Item "dist/Volumen-Setup-$version.exe" "dist/LumenStream-Setup-$version.exe"
 
       - name: Gerar SHA256SUMS.txt
         # O autoatualizador do app recusa qualquer download cujo hash não
         # conste aqui — sem este arquivo no release, ninguém atualiza.
         run: |
-          $files = @(Get-ChildItem dist/LumenStream-Setup-*.exe) + @(Get-Item lumen-stream-windows.zip)
+          $files = @(Get-ChildItem dist/*-Setup-*.exe) + @(Get-Item lumen-stream-windows.zip)
           $lines = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower(), $f.Name }
           [IO.File]::WriteAllText("SHA256SUMS.txt", (($lines -join "`n") + "`n"))
           Get-Content SHA256SUMS.txt
@@ -41,6 +44,6 @@ jobs:
         uses: softprops/action-gh-release@v2   # cria o Release e anexa os arquivos
         with:
           files: |
-            dist/LumenStream-Setup-*.exe
+            dist/*-Setup-*.exe
             lumen-stream-windows.zip
             SHA256SUMS.txt

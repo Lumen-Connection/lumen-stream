@@ -19,7 +19,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 egui::RichText::new(s.folders_title)
                     .color(theme::text())
                     .size(30.0)
-                    .strong(),
+                    .family(theme::bold()),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 new_folder = ui
@@ -33,7 +33,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                     .color(theme::text_muted())
                     .size(14.0),
             )
-            .wrap(true),
+            .wrap(),
         );
     }
     if new_folder {
@@ -97,11 +97,11 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
-                                if icon_button(ui, "🗑", s.folder_remove) {
+                                if icon_button(ui, "\u{e4a6}", s.folder_remove) {
                                     app.pending_delete_folder =
                                         Some((folder.id, folder.name.clone(), folder.path.clone()));
                                 }
-                                if icon_button(ui, "✎", s.folder_rename) {
+                                if icon_button(ui, "\u{e3b4}", s.folder_rename) {
                                     app.folder_edit =
                                         Some((folder.id, folder.name.clone()));
                                 }
@@ -110,7 +110,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                                         std::path::PathBuf::from(&folder.path);
                                     app.config.save();
                                 }
-                                if icon_button(ui, "📂", s.folder_open) {
+                                if icon_button(ui, "\u{e256}", s.folder_open) {
                                     open::that(&folder.path).ok();
                                 }
                             },
@@ -119,7 +119,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                     ui.label(
                         egui::RichText::new(&folder.path)
                             .color(theme::text_faint())
-                            .size(11.0),
+                            .size(12.0),
                     );
                     ui.separator();
                 }

@@ -39,7 +39,7 @@ fn build_badges(pt: bool, total: i64, mc: i64, vc: i64, cc: i64) -> Vec<Badge> {
     ];
     for (n, p, e) in total_tiers {
         v.push(Badge {
-            icon: "🏆",
+            icon: "\u{e67e}",
             name: tr(p, e),
             desc: format!("{} downloads", n),
             unlocked: total >= *n,
@@ -59,7 +59,7 @@ fn build_badges(pt: bool, total: i64, mc: i64, vc: i64, cc: i64) -> Vec<Badge> {
     ];
     for (n, p, e) in music_tiers {
         v.push(Badge {
-            icon: "🎧",
+            icon: "\u{e2a6}",
             name: tr(p, e),
             desc: if pt { format!("{} músicas", n) } else { format!("{} songs", n) },
             unlocked: mc >= *n,
@@ -79,7 +79,7 @@ fn build_badges(pt: bool, total: i64, mc: i64, vc: i64, cc: i64) -> Vec<Badge> {
     ];
     for (n, p, e) in video_tiers {
         v.push(Badge {
-            icon: "🎬",
+            icon: "\u{e8c2}",
             name: tr(p, e),
             desc: if pt { format!("{} vídeos", n) } else { format!("{} videos", n) },
             unlocked: vc >= *n,
@@ -99,7 +99,7 @@ fn build_badges(pt: bool, total: i64, mc: i64, vc: i64, cc: i64) -> Vec<Badge> {
     ];
     for (n, p, e) in convert_tiers {
         v.push(Badge {
-            icon: "🔄",
+            icon: "\u{e83c}",
             name: tr(p, e),
             desc: if pt { format!("{} conversões", n) } else { format!("{} conversions", n) },
             unlocked: cc >= *n,
@@ -107,19 +107,19 @@ fn build_badges(pt: bool, total: i64, mc: i64, vc: i64, cc: i64) -> Vec<Badge> {
     }
 
     let combos: &[(&str, &str, &str, &str, &str, bool)] = &[
-        ("🎉", "Estreia", "Debut", "Seu 1º download", "Your 1st download", total >= 1),
-        ("🧩", "Tripé", "Tripod", "1 de cada tipo", "1 of each type", mc >= 1 && vc >= 1 && cc >= 1),
-        ("🎛", "Versátil", "Versatile", "5 de cada tipo", "5 of each type", mc >= 5 && vc >= 5 && cc >= 5),
-        ("⚖", "Equilíbrio", "Balance", "10 de cada tipo", "10 of each type", mc >= 10 && vc >= 10 && cc >= 10),
-        ("🍽", "Onívoro", "Omnivore", "25 de cada tipo", "25 of each type", mc >= 25 && vc >= 25 && cc >= 25),
-        ("🧠", "Mestre multimídia", "Multimedia master", "20 de cada tipo", "20 of each type", mc >= 20 && vc >= 20 && cc >= 20),
-        ("📺", "Multimídia", "Multimedia", "50 músicas e 50 vídeos", "50 songs & 50 videos", mc >= 50 && vc >= 50),
-        ("🎯", "Trifeta", "Trifecta", "100 músicas, 100 vídeos, 50 conversões", "100 songs, 100 videos, 50 conversions", mc >= 100 && vc >= 100 && cc >= 50),
-        ("🔥", "Em chamas", "On fire", "50 downloads", "50 downloads", total >= 50),
-        ("🏃", "Maratona", "Marathon", "250 downloads", "250 downloads", total >= 250),
-        ("🌟", "Lenda viva", "Living legend", "500 downloads", "500 downloads", total >= 500),
-        ("🚀", "Fora de série", "Off the charts", "2000 downloads", "2000 downloads", total >= 2000),
-        ("♾", "Insaciável", "Insatiable", "5000 downloads", "5000 downloads", total >= 5000),
+        ("\u{e81a}", "Estreia", "Debut", "Seu 1º download", "Your 1st download", total >= 1),
+        ("\u{e596}", "Tripé", "Tripod", "1 de cada tipo", "1 of each type", mc >= 1 && vc >= 1 && cc >= 1),
+        ("\u{e228}", "Versátil", "Versatile", "5 de cada tipo", "5 of each type", mc >= 5 && vc >= 5 && cc >= 5),
+        ("\u{e750}", "Equilíbrio", "Balance", "10 de cada tipo", "10 of each type", mc >= 10 && vc >= 10 && cc >= 10),
+        ("\u{e262}", "Onívoro", "Omnivore", "25 de cada tipo", "25 of each type", mc >= 25 && vc >= 25 && cc >= 25),
+        ("\u{e74e}", "Mestre multimídia", "Multimedia master", "20 de cada tipo", "20 of each type", mc >= 20 && vc >= 20 && cc >= 20),
+        ("\u{e754}", "Multimídia", "Multimedia", "50 músicas e 50 vídeos", "50 songs & 50 videos", mc >= 50 && vc >= 50),
+        ("\u{e47c}", "Trifeta", "Trifecta", "100 músicas, 100 vídeos, 50 conversões", "100 songs, 100 videos, 50 conversions", mc >= 100 && vc >= 100 && cc >= 50),
+        ("\u{e242}", "Em chamas", "On fire", "50 downloads", "50 downloads", total >= 50),
+        ("\u{e730}", "Maratona", "Marathon", "250 downloads", "250 downloads", total >= 250),
+        ("\u{ecfa}", "Lenda viva", "Living legend", "500 downloads", "500 downloads", total >= 500),
+        ("\u{e3fe}", "Fora de série", "Off the charts", "2000 downloads", "2000 downloads", total >= 2000),
+        ("\u{e634}", "Insaciável", "Insatiable", "5000 downloads", "5000 downloads", total >= 5000),
     ];
     for (icon, np, ne, dp, de, unlocked) in combos {
         v.push(Badge {
@@ -179,7 +179,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let desc_h = badges
         .iter()
         .map(|b| {
-            ui.fonts(|f| {
+            ui.fonts_mut(|f| {
                 f.layout(
                     b.desc.clone(),
                     egui::FontId::proportional(11.0),
@@ -215,11 +215,11 @@ fn badge_card(ui: &mut egui::Ui, b: &Badge, pt: bool, desc_h: f32) {
         (theme::bg_card(), theme::border(), theme::text_faint(), theme::text_faint())
     };
 
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(fill)
-        .rounding(egui::Rounding::same(theme::CARD_ROUNDING))
+        .corner_radius(egui::CornerRadius::same(theme::CARD_ROUNDING))
         .stroke(Stroke::new(1.0_f32, brd))
-        .inner_margin(egui::Margin::same(14.0))
+        .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
             ui.set_width(CARD_W);
             ui.set_min_height(120.0);
@@ -229,7 +229,7 @@ fn badge_card(ui: &mut egui::Ui, b: &Badge, pt: bool, desc_h: f32) {
                 ui.label(
                     egui::RichText::new(b.name.as_str())
                         .size(14.0)
-                        .strong()
+                        .family(theme::bold())
                         .color(name_col),
                 );
                 // Bloco de altura fixa: a descrição curta sobra espaço em vez de
@@ -241,7 +241,7 @@ fn badge_card(ui: &mut egui::Ui, b: &Badge, pt: bool, desc_h: f32) {
                         ui.set_min_height(desc_h);
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(b.desc.as_str()).size(11.0).color(
+                                egui::RichText::new(b.desc.as_str()).size(12.0).color(
                                     if b.unlocked {
                                         theme::text_muted()
                                     } else {
@@ -249,17 +249,17 @@ fn badge_card(ui: &mut egui::Ui, b: &Badge, pt: bool, desc_h: f32) {
                                     },
                                 ),
                             )
-                            .wrap(true),
+                            .wrap(),
                         );
                     },
                 );
                 ui.add_space(4.0);
                 let (status, col) = if b.unlocked {
-                    (if pt { "✔ Conquistado" } else { "✔ Unlocked" }, theme::accent())
+                    (if pt { "\u{e184} Conquistado" } else { "\u{e184} Unlocked" }, theme::accent())
                 } else {
-                    (if pt { "🔒 Bloqueado" } else { "🔒 Locked" }, theme::text_faint())
+                    (if pt { "\u{e2fa} Bloqueado" } else { "\u{e2fa} Locked" }, theme::text_faint())
                 };
-                ui.label(egui::RichText::new(status).size(11.0).strong().color(col));
+                ui.label(egui::RichText::new(status).size(12.0).family(theme::bold()).color(col));
             });
         });
 }

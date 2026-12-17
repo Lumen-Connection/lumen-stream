@@ -150,7 +150,7 @@ impl DownloadEngine {
                 return Err("download do modelo do Whisper falhou (arquivo muito pequeno).".into());
             }
             let model2 = model.clone();
-            tokio::task::spawn_blocking(move || std::fs::write(&model2, &bytes))
+            tokio::task::spawn_blocking(move || crate::paths::write_atomic(&model2, &bytes))
                 .await
                 .map_err(|e| e.to_string())??;
         }

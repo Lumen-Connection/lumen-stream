@@ -21,7 +21,7 @@ pub fn render_images(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
             egui::RichText::new(if pt { "Imagens" } else { "Images" })
                 .color(theme::text())
                 .size(18.0)
-                .strong(),
+                .family(theme::bold()),
         );
         ui.label(
             egui::RichText::new(if pt {
@@ -62,7 +62,7 @@ pub fn render_images(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
             } else {
                 let blank = ctx.load_texture(
                     "blank",
-                    egui::ColorImage::new([1, 1], theme::bg_card()),
+                    egui::ColorImage::filled([1, 1], theme::bg_card()),
                     egui::TextureOptions::LINEAR,
                 );
                 app.gallery_textures.insert(path.clone(), blank);
@@ -81,11 +81,11 @@ pub fn render_images(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
             ui.columns(cols, |c| {
                 for (k, path) in chunk.iter().enumerate() {
                     let ui = &mut c[k];
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(theme::bg_card())
                         .stroke(egui::Stroke::new(1.0_f32, theme::border()))
-                        .rounding(egui::Rounding::same(8.0))
-                        .inner_margin(egui::Margin::same(10.0))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             let cw = ui.available_width();
                             let thumb_h = (cw * 9.0 / 16.0).min(150.0);
@@ -97,11 +97,11 @@ pub fn render_images(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
                                 );
                                 ui.painter().rect_filled(
                                     rect,
-                                    egui::Rounding::same(4.0),
+                                    egui::CornerRadius::same(4),
                                     theme::bg_card_hover(),
                                 );
                                 if let Some(tex) = app.gallery_textures.get(path) {
-                                    let [w, h] = tex.size();
+                                    let [w, h] = tex.resolution();
                                     let scale = (cw / w.max(1) as f32)
                                         .min(thumb_h / h.max(1) as f32);
                                     let disp = egui::vec2(w as f32 * scale, h as f32 * scale);
@@ -135,7 +135,7 @@ pub fn render_images(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
                                             .color(theme::text())
                                             .size(12.0),
                                     )
-                                    .truncate(true),
+                                    .truncate(),
                                 )
                                 .on_hover_text(&name);
 
@@ -147,17 +147,17 @@ pub fn render_images(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
                                 ui.label(
                                     egui::RichText::new(ext)
                                         .color(theme::text_muted())
-                                        .size(11.0),
+                                        .size(12.0),
                                 );
                                 ui.add_space(2.0);
 
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
                                     ui.spacing_mut().button_padding = egui::vec2(2.0, 4.0);
-                                    if icon_button(ui, "▶", if pt { "Abrir" } else { "Open" }) {
+                                    if icon_button(ui, "\u{e3d0}", if pt { "Abrir" } else { "Open" }) {
                                         open::that(path).ok();
                                     }
-                                    if icon_button(ui, "📁", if pt { "Pasta" } else { "Folder" }) {
+                                    if icon_button(ui, "\u{e24a}", if pt { "Pasta" } else { "Folder" }) {
                                         if let Some(p) = path.parent() {
                                             open::that(p).ok();
                                         }

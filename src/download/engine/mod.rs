@@ -4,12 +4,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use yt_dlp::client::deps::Libraries;
-
 mod audio_tags;
+mod binaries;
 mod convert;
 mod download;
 mod fs_utils;
+mod images;
 mod jsruntime;
 mod markdown;
 mod media;
@@ -21,18 +21,17 @@ mod text_utils;
 mod whisper;
 mod ytdlp_util;
 
-pub use audio_tags::{read_audio_tags, write_audio_tags, AudioTags};
+pub use audio_tags::{AudioTags, CoverEdit, ape_cover, cover_jpeg, read_audio_tags, write_audio_tags};
 pub use fs_utils::{cleanup_partials, cleanup_temp_dir, part_bytes};
 pub use media::image_batch_summary;
 pub use models::{
-    categorize, format_size, organize_subfolder, output_formats, video_profile, video_profiles,
+    categorize, format_size, formats_for, organize_subfolder, video_profile, video_profiles,
     DownloadOptions, FileCategory, FormatRow, NetStats, Progress, Stage, VideoPreview, VideoProfile,
 };
 pub use office::engine_status;
 pub use text_utils::{apply_template, sanitize_filename, smart_clean_name};
-pub use ytdlp_util::{friendly_error, is_http_403, is_valid_url, is_youtube_url, looks_like_url};
+pub use ytdlp_util::{friendly_error, is_http_403, is_valid_url, looks_like_url};
 
-use self::fs_utils::binary_path;
 use self::whisper::find_whisper_exe;
 
 pub struct DownloadEngine {
@@ -53,13 +52,9 @@ impl DownloadEngine {
         std::fs::create_dir_all(&output_dir)?;
         cleanup_temp_dir(&output_dir);
 
-        let libraries = Libraries::new(
-            binary_path(&libs_dir, "yt-dlp"),
-            binary_path(&libs_dir, "ffmpeg"),
-        );
-
-        let libraries = libraries.install_dependencies().await?;
-        let ffmpeg_path = libraries.ffmpeg.clone();
+        let ffmpeg_path = binaries::ensure_core(&libs_dir)
+            .await
+            .map_err(|e| e.to_string())?;
 
         Ok(DownloadEngine {
             ffmpeg_path,
@@ -68,6 +63,10 @@ impl DownloadEngine {
             net: Mutex::new(NetStats::default()),
             dl_pids: Mutex::new(Vec::new()),
         })
+    }
+
+    pub fn ffmpeg_path(&self) -> &Path {
+        &self.ffmpeg_path
     }
 
     pub fn net_stats(&self) -> (f32, Vec<f32>) {
@@ -242,6 +241,28 @@ mod tests {
             items.iter().all(|(u, _)| u.contains("watch?v=")),
             "cada item deve ter uma URL de vídeo do YouTube"
         );
+    }
+
+    // Rede, opt-in: link direto fica como GIF; página do Giphy vira o formato pedido.
+    #[ignore]
+    #[tokio::test]
+    async fn gif_links_download_as_gif() {
+        let dir = tempfile::tempdir().unwrap();
+        let eng = DownloadEngine::new(dir.path().into()).await.unwrap();
+        let direct = "https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif";
+        let pv = eng.fetch_preview(direct).await.unwrap();
+        assert_eq!((pv.title.as_str(), pv.image), ("giphy", Some("gif")));
+        assert!(pv.thumbnail.is_some());
+        for (url, format) in [(direct, "mp4"), (direct, "gif"), ("https://giphy.com/gifs/cat-kitten-JIX9t2j0ZTN9S", "gif"), ("https://giphy.com/gifs/cat-kitten-JIX9t2j0ZTN9S", "mp4"), ("https://tenor.com/view/cat-cat-jam-gif-18110512", "gif")] {
+            let opts = DownloadOptions { format: format.into(), ..Default::default() };
+            let out = dir.path().join(format!("gato.{format}"));
+            let p = eng.fetch_and_download(url, &out.to_string_lossy(), opts, |_| {}).await.unwrap();
+            let b = std::fs::read(&p).unwrap();
+            println!("{} {} bytes", p.display(), b.len());
+            let video = url != direct && format == "mp4";
+            assert_eq!(p.extension().unwrap(), if video { "mp4" } else { "gif" });
+            assert!(if video { &b[4..8] == b"ftyp" } else { b.starts_with(b"GIF8") });
+        }
     }
 
     // Rede, opt-in: alarme se o embed do Spotify mudar o HTML e o parser

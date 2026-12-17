@@ -3,36 +3,55 @@ use egui::Color32;
 use crate::app::{App, DownloadPhase, MediaType, Tab};
 use crate::ui::theme;
 
-pub fn render(app: &mut App, ctx: &egui::Context) {
-    crate::ui::update_ui::render_banner(app, ctx);
-    render_sidebar(app, ctx);
+pub fn render(app: &mut App, root: &mut egui::Ui) {
+    let ctx = &root.ctx().clone();
+    if app.player_ui.fullscreen && app.music.current().is_some() {
+        app.backdrop = false;
+        crate::ui::player_ui::render_fullscreen(app, root);
+        return render_overlays(app, ctx);
+    }
+    let full = root.max_rect();
+    root.painter().rect_filled(full, egui::CornerRadius::ZERO, theme::bg_app());
+    app.backdrop = app.config.art_background
+        && !app.config.high_contrast
+        && crate::ui::player_ui::paint_backdrop(app, root, full, 0.82);
+
+    crate::ui::player_ui::render_bar(app, root);
+    // Antes da faixa do topo: assim as laterais vão até a borda de cima da janela.
+    crate::ui::sidebar::render(app, root);
+    crate::ui::player_ui::render_panel(app, root);
+    crate::ui::titlebar::strip(root, None);
+    crate::ui::update_ui::render_banner(app, root);
 
     egui::CentralPanel::default()
-        .frame(
-            egui::Frame::none()
-                .fill(theme::bg_app())
-                .inner_margin(egui::Margin {
-                    left: 36.0,
-                    right: 36.0,
-                    top: 28.0,
-                    bottom: 24.0,
-                }),
-        )
-        .show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                const MAX_W: f32 = 1080.0;
-                let pad = ((ui.available_width() - MAX_W) / 2.0).max(0.0);
-                egui::Frame::none()
-                    .inner_margin(egui::Margin {
-                        left: pad,
-                        right: pad,
-                        top: 0.0,
-                        bottom: 0.0,
-                    })
-                    .show(ui, |ui| {
-                        let tab = app.active_tab;
+        .frame(egui::Frame::NONE)
+        .show(root, |ui| {
+            if crate::ui::player_ui::panel_covers_content(app, ui) {
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin::symmetric(24, 16))
+                    .show(ui, |ui| crate::ui::player_ui::panel_content(app, ui));
+                return;
+            }
+            let tab = app.active_tab;
+            // Um `id` por aba: cada uma lembra a própria rolagem.
+            let salt = (tab, app.lib.open_playlist, app.lib.group.clone());
+            egui::ScrollArea::vertical().id_salt(salt).auto_shrink(false).show(ui, |ui| {
+                const MAX_W: f32 = 1240.0;
+                let w = ui.available_width();
+                // A margem fica dentro da rolagem: a barra vai na borda do painel, não
+                // por cima do conteúdo.
+                let pad = ((w - MAX_W) / 2.0).max(if w < 600.0 { 20.0 } else { 32.0 });
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(pad);
+                    ui.vertical(|ui| {
+                        ui.set_width(w - pad * 2.0);
+                        ui.style_mut().spacing.item_spacing = ui.ctx().global_style().spacing.item_spacing;
+                        ui.add_space(if crate::ui::titlebar::is_fullscreen(ctx) { 26.0 } else { 8.0 });
                         render_tab_content(app, ctx, ui, tab);
+                        ui.add_space(26.0);
                     });
+                });
             });
         });
 
@@ -46,7 +65,7 @@ fn render_overlays(app: &mut App, ctx: &egui::Context) {
     render_info_window(app, ctx);
     render_qr_window(app, ctx);
     render_command_palette(app, ctx);
-    render_tag_editor(app, ctx);
+    crate::ui::tag_editor::render(app, ctx);
     render_tags_dialog(app, ctx);
     render_confirm_clear(app, ctx);
     render_confirm_delete(app, ctx);
@@ -54,6 +73,9 @@ fn render_overlays(app: &mut App, ctx: &egui::Context) {
     render_orphans(app, ctx);
     render_onboarding(app, ctx);
     render_detached(app, ctx);
+    crate::ui::library_tab::render_dialogs(app, ctx);
+    crate::ui::appearance::render_editor(app, ctx);
+    crate::ui::titlebar::chrome(ctx, app.config.lang == crate::ui::i18n::Lang::Pt);
 }
 
 fn render_onboarding(app: &mut App, ctx: &egui::Context) {
@@ -65,17 +87,17 @@ fn render_onboarding(app: &mut App, ctx: &egui::Context) {
     // Cortina: o idioma é definido antes de usar o app, então a UI atrás não
     // responde a clique. Fica na mesma Order da janela, mas é registrada antes —
     // logo, abaixo dela.
-    let screen = ctx.screen_rect();
-    egui::Area::new(egui::Id::new("onboarding_scrim"))
+    let screen = ctx.content_rect();
+    egui::Area::new(egui::Id::unique("onboarding_scrim"))
         .order(egui::Order::Middle)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
             ui.painter()
-                .rect_filled(rect, egui::Rounding::ZERO, Color32::from_black_alpha(190));
+                .rect_filled(rect, egui::CornerRadius::ZERO, Color32::from_black_alpha(190));
         });
 
-    egui::Window::new(if pt { "Bem-vindo ao Lumen Stream" } else { "Welcome to Lumen Stream" })
+    egui::Window::new(if pt { concat!("Bem-vindo ao ", brand!()) } else { concat!("Welcome to ", brand!()) })
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .collapsible(false)
         .resizable(false)
@@ -85,12 +107,12 @@ fn render_onboarding(app: &mut App, ctx: &egui::Context) {
                 app.brand_texture = crate::app::load_brand_texture(ui.ctx());
             }
             if let Some(tex) = &app.brand_texture {
-                let [tw, th] = tex.size();
-                // Emblema quadrado: limita pela altura para não virar um bloco gigante.
-                let h = 160.0_f32;
+                let [tw, th] = tex.resolution();
+                // Limita pela altura para não virar um bloco gigante.
+                let h = 104.0_f32;
                 let w = h * tw as f32 / th.max(1) as f32;
                 ui.vertical_centered(|ui| {
-                    ui.add(egui::Image::from_texture((tex.id(), egui::vec2(w, h))));
+                    ui.add(egui::Image::from_texture((tex.id(), egui::vec2(w, h))).tint(theme::accent_text()));
                 });
                 ui.add_space(10.0);
             }
@@ -100,8 +122,8 @@ fn render_onboarding(app: &mut App, ctx: &egui::Context) {
             ui.label(
                 egui::RichText::new("Idioma / Language")
                     .color(theme::text_muted())
-                    .size(11.0)
-                    .strong(),
+                    .size(12.0)
+                    .family(theme::bold()),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -110,18 +132,8 @@ fn render_onboarding(app: &mut App, ctx: &egui::Context) {
                     (crate::ui::i18n::Lang::En, "English"),
                 ] {
                     let selected = app.config.lang == lang;
-                    let fill = if selected { theme::accent() } else { theme::bg_card() };
-                    let txt = egui::RichText::new(label).size(14.0).color(if selected {
-                        Color32::WHITE
-                    } else {
-                        theme::text()
-                    });
                     if ui
-                        .add(
-                            egui::Button::new(txt)
-                                .fill(fill)
-                                .min_size(egui::vec2(150.0, 36.0)),
-                        )
+                        .add(theme::choice(label, selected).min_size(egui::vec2(150.0, 36.0)))
                         .clicked()
                         && !selected
                     {
@@ -197,19 +209,19 @@ fn render_orphans(app: &mut App, ctx: &egui::Context) {
             ui.add_space(6.0);
             if list.is_empty() {
                 ui.label(
-                    egui::RichText::new(if pt { "Nada encontrado. 🎉" } else { "Nothing found. 🎉" })
+                    egui::RichText::new(if pt { "Nada encontrado. \u{e81a}" } else { "Nothing found. \u{e81a}" })
                         .color(theme::text_faint()),
                 );
             }
             egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 for p in &list {
                     ui.horizontal(|ui| {
-                        if ui.add(theme::ghost_button("📂")).clicked() {
+                        if ui.add(theme::ghost_button("\u{e256}")).clicked() {
                             if let Some(parent) = p.parent() {
                                 open::that(parent).ok();
                             }
                         }
-                        if ui.add(theme::ghost_button("🗑")).clicked() {
+                        if ui.add(theme::ghost_button("\u{e4a6}")).clicked() {
                             delete = Some(p.clone());
                         }
                         ui.label(
@@ -296,15 +308,15 @@ fn render_confirm_delete(app: &mut App, ctx: &egui::Context) {
             ui.label(
                 egui::RichText::new(short)
                     .color(theme::text())
-                    .strong(),
+                    .family(theme::bold()),
             );
             ui.add_space(6.0);
             if file_exists {
                 ui.label(
                     egui::RichText::new(if pt {
-                        "⚠ Excluir também apaga o arquivo do disco (vai para a Lixeira do sistema, recuperável)."
+                        "\u{e4e0} Excluir também apaga o arquivo do disco (vai para a Lixeira do sistema, recuperável)."
                     } else {
-                        "⚠ Deleting also removes the file from disk (moved to the system Recycle Bin, recoverable)."
+                        "\u{e4e0} Deleting also removes the file from disk (moved to the system Recycle Bin, recoverable)."
                     })
                     .color(theme::danger()),
                 );
@@ -323,9 +335,9 @@ fn render_confirm_delete(app: &mut App, ctx: &egui::Context) {
                 if file_exists {
                     if ui
                         .add(theme::accent_button(if pt {
-                            "🗑 Excluir item e arquivo"
+                            "\u{e4a6} Excluir item e arquivo"
                         } else {
-                            "🗑 Delete item and file"
+                            "\u{e4a6} Delete item and file"
                         }))
                         .clicked()
                     {
@@ -373,14 +385,14 @@ fn render_confirm_delete_folder(app: &mut App, ctx: &egui::Context) {
         .default_width(400.0)
         .show(ctx, |ui| {
             ui.set_max_width(420.0);
-            ui.label(egui::RichText::new(&name).color(theme::text()).strong());
-            ui.label(egui::RichText::new(&path).color(theme::text_faint()).size(11.0));
+            ui.label(egui::RichText::new(&name).color(theme::text()).family(theme::bold()));
+            ui.label(egui::RichText::new(&path).color(theme::text_faint()).size(12.0));
             ui.add_space(8.0);
             ui.label(
                 egui::RichText::new(if pt {
-                    "⚠ Isso apaga a pasta e TODO o seu conteúdo do disco (vai para a Lixeira do sistema, recuperável)."
+                    "\u{e4e0} Isso apaga a pasta e TODO o seu conteúdo do disco (vai para a Lixeira do sistema, recuperável)."
                 } else {
-                    "⚠ This deletes the folder and ALL its contents from disk (moved to the system Recycle Bin, recoverable)."
+                    "\u{e4e0} This deletes the folder and ALL its contents from disk (moved to the system Recycle Bin, recoverable)."
                 })
                 .color(theme::danger()),
             );
@@ -399,7 +411,7 @@ fn render_confirm_delete_folder(app: &mut App, ctx: &egui::Context) {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 if ui
-                    .add(theme::accent_button(if pt { "🗑 Excluir pasta" } else { "🗑 Delete folder" }))
+                    .add(theme::accent_button(if pt { "\u{e4a6} Excluir pasta" } else { "\u{e4a6} Delete folder" }))
                     .clicked()
                 {
                     confirm = true;
@@ -418,46 +430,6 @@ fn render_confirm_delete_folder(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// Botão de ícone da barra lateral.
-///
-/// O ícone é posicionado pelo *ink* do glifo (`mesh_bounds`), não pela caixa da
-/// linha. Cada ícone daqui cai numa fonte diferente da cadeia de fallback
-/// (NotoEmoji, emoji-icon-font, Segoe UI Symbol, Segoe UI Emoji) e cada fonte tem
-/// ascent/descent próprios — centralizar a caixa da linha, que é o que o
-/// `egui::Button` faz, deixa um ícone alto e o outro baixo. Centralizar o
-/// desenho de fato é o que mantém os dois alinhados entre si.
-fn sidebar_icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 28.0), egui::Sense::click());
-
-    let (fill, stroke) = if resp.is_pointer_button_down_on() {
-        (theme::accent(), egui::Stroke::new(1.0_f32, theme::accent()))
-    } else if resp.hovered() {
-        (theme::bg_card_hover(), egui::Stroke::new(1.0_f32, theme::accent()))
-    } else {
-        (Color32::TRANSPARENT, egui::Stroke::new(1.0_f32, theme::border()))
-    };
-    ui.painter()
-        .rect(rect, egui::Rounding::same(8.0), fill, stroke);
-
-    let galley = ui.painter().layout_no_wrap(
-        icon.to_owned(),
-        egui::FontId::proportional(15.0),
-        theme::text(),
-    );
-    let ink = galley.mesh_bounds;
-    let pos = if ink.is_finite() && ink.is_positive() {
-        rect.center() - ink.center().to_vec2()
-    } else {
-        rect.center() - galley.rect.center().to_vec2()
-    };
-    ui.painter().galley(pos, galley, theme::text());
-
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp.on_hover_text(tooltip)
-}
-
 pub fn render_tab_content(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui, tab: Tab) {
     match tab {
         Tab::Home => crate::ui::home_tab::render(app, ctx, ui),
@@ -465,6 +437,9 @@ pub fn render_tab_content(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui,
         Tab::Video => crate::ui::video_tab::render(app, ctx, ui),
         Tab::Converter => crate::ui::converter_tab::render(app, ctx, ui),
         Tab::Queue => crate::ui::queue_tab::render(app, ctx, ui),
+        Tab::Songs => crate::ui::library_tab::render_songs(app, ctx, ui),
+        Tab::Liked => crate::ui::library_tab::render_liked(app, ctx, ui),
+        Tab::Playlists => crate::ui::library_tab::render_playlists(app, ctx, ui),
         Tab::Folders => crate::ui::folders_tab::render(app, ctx, ui),
         Tab::Games => crate::ui::games_tab::render(app, ctx, ui),
         Tab::Cloud => crate::ui::cloud_tab::render(app, ctx, ui),
@@ -481,6 +456,9 @@ fn tab_title(tab: Tab, s: &crate::ui::i18n::Strings) -> &'static str {
         Tab::Video => s.nav_video,
         Tab::Converter => s.nav_converter,
         Tab::Queue => s.nav_queue,
+        Tab::Songs => s.nav_songs,
+        Tab::Liked => s.nav_liked,
+        Tab::Playlists => "Playlists",
         Tab::Folders => s.nav_folders,
         Tab::Games => s.nav_games,
         Tab::Cloud => s.nav_cloud,
@@ -500,16 +478,18 @@ fn render_detached(app: &mut App, ctx: &egui::Context) {
         ctx.show_viewport_immediate(
             id,
             egui::ViewportBuilder::default()
-                .with_title(title)
+                .with_title(&title)
+                .with_decorations(false)
+                .with_min_inner_size([480.0, 320.0])
                 .with_inner_size([900.0, 640.0]),
-            |vctx, _class| {
+            |vui, _class| {
+                let vctx = &vui.ctx().clone();
+                vui.painter().rect_filled(vui.max_rect(), egui::CornerRadius::ZERO, theme::bg_app());
+                crate::ui::titlebar::strip(vui, Some(&title));
+                crate::ui::titlebar::chrome(vctx, app.config.lang == crate::ui::i18n::Lang::Pt);
                 egui::CentralPanel::default()
-                    .frame(
-                        egui::Frame::none()
-                            .fill(theme::bg_app())
-                            .inner_margin(egui::Margin::same(24.0)),
-                    )
-                    .show(vctx, |ui| {
+                    .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 24, top: 8, bottom: 24 }))
+                    .show(vui, |ui| {
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             render_tab_content(app, vctx, ui, tab);
                         });
@@ -575,88 +555,6 @@ fn render_tags_dialog(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn render_tag_editor(app: &mut App, ctx: &egui::Context) {
-    if app.tag_editor.is_none() {
-        return;
-    }
-    let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
-    let mut save = false;
-    let mut cancel = false;
-    let mut detect = false;
-
-    egui::Window::new(if pt { "Editar tags" } else { "Edit tags" })
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .resizable(false)
-        .collapsible(false)
-        .show(ctx, |ui| {
-            let ed = app.tag_editor.as_mut().unwrap();
-            ui.set_width(360.0);
-            let field = |ui: &mut egui::Ui, label: &str, val: &mut String| {
-                ui.horizontal(|ui| {
-                    ui.add_sized(
-                        egui::vec2(90.0, 22.0),
-                        egui::Label::new(egui::RichText::new(label).color(theme::text_muted())),
-                    );
-                    ui.add(
-                        egui::TextEdit::singleline(val)
-                            .desired_width(f32::INFINITY)
-                            .text_color(theme::text()),
-                    );
-                });
-            };
-            field(ui, if pt { "Título" } else { "Title" }, &mut ed.t.title);
-            field(ui, if pt { "Artista" } else { "Artist" }, &mut ed.t.artist);
-            field(ui, if pt { "Álbum" } else { "Album" }, &mut ed.t.album);
-            field(ui, if pt { "Ano" } else { "Year" }, &mut ed.t.year);
-            field(ui, if pt { "Gênero" } else { "Genre" }, &mut ed.t.genre);
-            field(ui, if pt { "Faixa" } else { "Track" }, &mut ed.t.track);
-            field(ui, if pt { "Tom" } else { "Key" }, &mut ed.t.key);
-            ui.horizontal(|ui| {
-                ui.add_sized(
-                    egui::vec2(90.0, 22.0),
-                    egui::Label::new(egui::RichText::new("BPM").color(theme::text_muted())),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut ed.t.bpm)
-                        .desired_width(80.0)
-                        .text_color(theme::text()),
-                );
-                if ed.detecting {
-                    ui.add(egui::Spinner::new().size(14.0));
-                } else if ui
-                    .add(theme::ghost_button(if pt { "Detectar" } else { "Detect" }))
-                    .clicked()
-                {
-                    detect = true;
-                }
-            });
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .add(theme::accent_button(if pt { "Salvar" } else { "Save" }))
-                    .clicked()
-                {
-                    save = true;
-                }
-                if ui
-                    .add(theme::ghost_button(if pt { "Cancelar" } else { "Cancel" }))
-                    .clicked()
-                {
-                    cancel = true;
-                }
-            });
-        });
-
-    if detect {
-        app.detect_bpm_editor();
-    }
-    if save {
-        app.save_tags();
-    } else if cancel {
-        app.tag_editor = None;
-    }
-}
-
 fn render_command_palette(app: &mut App, ctx: &egui::Context) {
     if !app.cmd_palette_open {
         return;
@@ -671,7 +569,7 @@ fn render_command_palette(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut app.cmd_query)
-                    .hint_text(if pt { "Buscar ação..." } else { "Search action..." })
+                    .hint_text(if pt { "Buscar música, playlist ou ação..." } else { "Search songs, playlists or actions..." })
                     .desired_width(f32::INFINITY),
             );
             resp.request_focus();
@@ -681,6 +579,7 @@ fn render_command_palette(app: &mut App, ctx: &egui::Context) {
             let filtered: Vec<_> = cmds
                 .into_iter()
                 .filter(|(label, _)| q.is_empty() || label.to_lowercase().contains(&q))
+                .chain(crate::ui::command::library_matches(app, &app.cmd_query))
                 .collect();
 
             if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -726,19 +625,19 @@ fn render_qr_window(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add(
-                    egui::Image::from_texture((tex.id(), tex.size_vec2()))
+                    egui::Image::from_texture((tex.id(), tex.resolution_vec2()))
                         .fit_to_exact_size(egui::vec2(240.0, 240.0)),
                 );
                 ui.add_space(6.0);
                 ui.label(
                     egui::RichText::new(crate::ui::music_tab::short_link(&url))
                         .color(theme::text_muted())
-                        .size(11.0),
+                        .size(12.0),
                 );
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui
-                        .add(theme::ghost_button(if pt { "📋 Copiar link" } else { "📋 Copy link" }))
+                        .add(theme::ghost_button(if pt { "\u{e198} Copiar link" } else { "\u{e198} Copy link" }))
                         .clicked()
                     {
                         if let Ok(mut cb) = arboard::Clipboard::new() {
@@ -772,7 +671,7 @@ fn render_info_window(app: &mut App, ctx: &egui::Context) {
                     egui::Label::new(
                         egui::RichText::new(&body).color(theme::text()).monospace().size(12.0),
                     )
-                    .wrap(true),
+                    .wrap(),
                 );
             });
         });
@@ -800,7 +699,7 @@ fn render_inspector(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             if loading {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().color(theme::accent()));
+                    ui.add(egui::Spinner::new().color(theme::accent_text()));
                     ui.label(egui::RichText::new(if pt { "Buscando formatos..." } else { "Fetching formats..." }).color(theme::text_muted()));
                 });
                 ctx.request_repaint();
@@ -827,7 +726,7 @@ fn render_inspector(app: &mut App, ctx: &egui::Context) {
                     .spacing(egui::vec2(14.0, 6.0))
                     .show(ui, |ui| {
                         for h in ["ID", "Ext", if pt { "Tipo" } else { "Kind" }, if pt { "Resolução" } else { "Res" }, "FPS", "Codec", "Bitrate", if pt { "Tamanho" } else { "Size" }] {
-                            ui.label(egui::RichText::new(h).color(theme::accent()).strong().size(12.0));
+                            ui.label(egui::RichText::new(h).color(theme::accent_text()).family(theme::bold()).size(12.0));
                         }
                         ui.end_row();
                         for r in &rows {
@@ -868,18 +767,18 @@ fn render_toasts(app: &mut App, ctx: &egui::Context) {
     // para clicar dentro dele — fora isso, o clique atravessa.
     let has_undo = app.toasts.iter().any(|t| t.undo.is_some());
 
-    egui::Area::new("toasts".into())
-        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0))
+    egui::Area::new(egui::Id::unique("toasts"))
+        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0 - if app.music.current().is_some() { crate::ui::player_ui::BAR_H } else { 0.0 }))
         .interactable(has_undo)
         .show(ctx, |ui| {
             ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
                 for t in app.toasts.iter().rev() {
                     let accent = if t.error { theme::danger() } else { theme::accent() };
-                    egui::Frame::none()
+                    egui::Frame::NONE
                         .fill(theme::bg_card())
-                        .rounding(egui::Rounding::same(8.0))
+                        .corner_radius(egui::CornerRadius::same(8))
                         .stroke(egui::Stroke::new(1.0_f32, accent))
-                        .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                        .inner_margin(egui::Margin::symmetric(14, 10))
                         .show(ui, |ui| {
                             ui.set_max_width(360.0);
                             ui.horizontal(|ui| {
@@ -909,291 +808,6 @@ fn render_toasts(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn render_sidebar(app: &mut App, ctx: &egui::Context) {
-    egui::SidePanel::left("sidebar")
-        .resizable(false)
-        .exact_width(228.0)
-        .frame(
-            egui::Frame::none()
-                .fill(theme::bg_sidebar())
-                .inner_margin(egui::Margin {
-                    left: 14.0,
-                    right: 14.0,
-                    top: 18.0,
-                    bottom: 24.0,
-                }),
-        )
-        .show(ctx, |ui| {
-            if app.brand_texture.is_none() {
-                app.brand_texture = crate::app::load_brand_texture(ui.ctx());
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if let Some(tex) = &app.brand_texture {
-                    let [tw, th] = tex.size();
-                    let h = 42.0;
-                    let w = h * tw as f32 / th.max(1) as f32;
-                    ui.add(egui::Image::from_texture((tex.id(), egui::vec2(w, h))));
-                }
-                ui.label(
-                    egui::RichText::new("Lumen Stream")
-                        .size(19.0)
-                        .strong()
-                        .color(theme::text()),
-                );
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if sidebar_icon_button(ui, "🧰", "Ctrl+K").clicked() {
-                    app.cmd_palette_open = true;
-                    app.cmd_query.clear();
-                }
-                if sidebar_icon_button(
-                    ui,
-                    "⧉",
-                    if app.config.lang == crate::ui::i18n::Lang::Pt {
-                        "Abrir aba em nova janela"
-                    } else {
-                        "Open tab in a new window"
-                    },
-                )
-                .clicked()
-                {
-                    if !app.detached.contains(&app.active_tab) {
-                        app.detached.push(app.active_tab);
-                    }
-                }
-            });
-
-            ui.add_space(22.0);
-
-            let s = crate::ui::i18n::s(app.config.lang);
-            let nav = [
-                ("🏠", s.nav_home, Tab::Home),
-                ("🎵", s.nav_music, Tab::Music),
-                ("🎬", s.nav_video, Tab::Video),
-                ("🔄", s.nav_converter, Tab::Converter),
-                ("📋", s.nav_queue, Tab::Queue),
-                ("📁", s.nav_folders, Tab::Folders),
-                ("🎮", s.nav_games, Tab::Games),
-                ("☁", s.nav_cloud, Tab::Cloud),
-                ("🏆", s.nav_achievements, Tab::Achievements),
-                ("⚙", s.nav_settings, Tab::Settings),
-                ("❓", s.nav_help, Tab::Help),
-            ];
-            // O rodapé é reservado antes da navegação: assim ele sempre cabe e a
-            // lista rola dentro do que sobrar. Reservar uma altura fixa para a
-            // navegação fazia o contrário — numa janela baixa ela pedia mais do
-            // que havia e o cartão de armazenamento cobria os últimos itens.
-            egui::TopBottomPanel::bottom("sidebar_footer")
-                .frame(egui::Frame::none())
-                .show_inside(ui, |ui| {
-                    ui.add_space(6.0);
-                    storage_footer(ui, app);
-                    ui.add_space(6.0);
-                    if app.connection_texture.is_none() {
-                        app.connection_texture = crate::app::load_connection_texture(ui.ctx());
-                    }
-                    credit_footer(
-                        ui,
-                        app.connection_texture.as_ref(),
-                        app.config.lang == crate::ui::i18n::Lang::Pt,
-                    );
-                });
-
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for (icon, label, tab) in nav {
-                        if !tab.visible() {
-                            continue;
-                        }
-                        if theme::nav_item(ui, icon, label, app.active_tab == tab) {
-                            app.active_tab = tab;
-                        }
-                        ui.add_space(3.0);
-                    }
-                });
-        });
-}
-
-fn storage_footer(ui: &mut egui::Ui, app: &App) {
-    let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
-    let (free, total) = disk_usage(&app.config.default_download_dir);
-
-    let frame = egui::Frame::none()
-        .fill(theme::bg_card())
-        .rounding(egui::Rounding::same(10.0))
-        .stroke(egui::Stroke::new(1.0_f32, theme::border()))
-        .inner_margin(egui::Margin::symmetric(12.0, 10.0));
-    frame.show(ui, |ui| {
-        let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::hover());
-        let cy = rect.center().y;
-
-        ui.painter().text(
-            egui::pos2(rect.min.x, cy - 8.0),
-            egui::Align2::LEFT_CENTER,
-            if pt { "Armazenamento" } else { "All Storage" },
-            egui::FontId::proportional(13.0),
-            theme::text(),
-        );
-        let free_txt = format!(
-            "{} {}",
-            crate::download::engine::format_size(free),
-            if pt { "livres" } else { "free" }
-        );
-        ui.painter().text(
-            egui::pos2(rect.min.x, cy + 9.0),
-            egui::Align2::LEFT_CENTER,
-            free_txt,
-            egui::FontId::proportional(11.5),
-            theme::text_muted(),
-        );
-
-        let used_frac = if total > 0 {
-            ((total - free) as f32 / total as f32).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let center = egui::pos2(rect.max.x - 18.0, cy);
-        let radius = 15.0;
-        ui.painter()
-            .circle_stroke(center, radius, egui::Stroke::new(3.0_f32, theme::bg_card_hover()));
-        draw_arc(ui.painter(), center, radius, used_frac, theme::accent(), 3.0);
-        ui.painter().text(
-            center,
-            egui::Align2::CENTER_CENTER,
-            format!("{:.0}%", used_frac * 100.0),
-            egui::FontId::proportional(10.0),
-            theme::text(),
-        );
-    });
-}
-
-fn draw_arc(
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    radius: f32,
-    frac: f32,
-    color: egui::Color32,
-    width: f32,
-) {
-    if frac <= 0.0 {
-        return;
-    }
-    let start = -std::f32::consts::FRAC_PI_2;
-    let sweep = frac * std::f32::consts::TAU;
-    let n = ((frac * 64.0).ceil() as usize).max(2);
-    let pts: Vec<egui::Pos2> = (0..=n)
-        .map(|i| {
-            let a = start + sweep * (i as f32 / n as f32);
-            egui::pos2(center.x + radius * a.cos(), center.y + radius * a.sin())
-        })
-        .collect();
-    painter.add(egui::Shape::line(pts, egui::Stroke::new(width, color)));
-}
-
-fn disk_usage(folder: &std::path::Path) -> (i64, i64) {
-    let mut p = folder;
-    loop {
-        if p.exists() {
-            let free = fs2::available_space(p).unwrap_or(0) as i64;
-            let total = fs2::total_space(p).unwrap_or(0) as i64;
-            return (free, total);
-        }
-        match p.parent() {
-            Some(parent) => p = parent,
-            None => return (0, 0),
-        }
-    }
-}
-
-fn credit_footer(ui: &mut egui::Ui, logo: Option<&egui::TextureHandle>, pt: bool) {
-    const URL: &str = "https://lumenconnection.com.br/";
-
-    ui.label(
-        egui::RichText::new(if pt { "CRÉDITO · CONHEÇA-NOS" } else { "CREDIT · GET TO KNOW US" })
-            .size(9.0)
-            .strong()
-            .color(theme::text_faint()),
-    );
-    ui.add_space(3.0);
-
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 50.0), egui::Sense::click());
-
-    let hovered = resp.hovered();
-    if hovered {
-        ui.painter()
-            .rect_filled(rect, egui::Rounding::same(10.0), theme::bg_card_hover());
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-
-    let cx = rect.min.x + 18.0;
-    let cy = rect.center().y;
-    match logo {
-        Some(tex) => {
-            // Recorta a logo num disco (formato circular): malha em leque com o UV
-            // mapeado para o círculo inscrito na imagem quadrada.
-            let r = 14.0;
-            let center = egui::pos2(cx, cy);
-            let n = 48usize;
-            let mut mesh = egui::Mesh::with_texture(tex.id());
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: center,
-                uv: egui::pos2(0.5, 0.5),
-                color: egui::Color32::WHITE,
-            });
-            for i in 0..=n {
-                let a = i as f32 / n as f32 * std::f32::consts::TAU;
-                let (sin, cos) = a.sin_cos();
-                mesh.vertices.push(egui::epaint::Vertex {
-                    pos: egui::pos2(center.x + cos * r, center.y + sin * r),
-                    uv: egui::pos2(0.5 + cos * 0.5, 0.5 + sin * 0.5),
-                    color: egui::Color32::WHITE,
-                });
-            }
-            for i in 1..=n as u32 {
-                mesh.indices.extend_from_slice(&[0, i, i + 1]);
-            }
-            ui.painter().add(egui::Shape::mesh(mesh));
-        }
-        None => {
-            // Fallback (imagem não carregou): losango desenhado.
-            ui.painter().circle_filled(egui::pos2(cx, cy), 13.0, theme::accent());
-            ui.painter().text(
-                egui::pos2(cx, cy),
-                egui::Align2::CENTER_CENTER,
-                "◆",
-                egui::FontId::proportional(13.0),
-                egui::Color32::WHITE,
-            );
-        }
-    }
-
-    ui.painter().text(
-        egui::pos2(rect.min.x + 40.0, cy - 8.0),
-        egui::Align2::LEFT_CENTER,
-        "Lumen Connection",
-        egui::FontId::proportional(14.0),
-        theme::text(),
-    );
-    let link_color = if hovered { theme::accent() } else { theme::text_muted() };
-    ui.painter().text(
-        egui::pos2(rect.min.x + 40.0, cy + 9.0),
-        egui::Align2::LEFT_CENTER,
-        if pt { "Conheça-nos  ↗" } else { "Get to know us  ↗" },
-        egui::FontId::proportional(11.0),
-        link_color,
-    );
-
-    if resp.clicked() {
-        open::that(URL).ok();
-    }
-    resp.on_hover_text(format!("{}\n{}", URL, if pt { "Abrir site" } else { "Open site" }));
-}
-
 fn open_folder(path: &str) {
     if let Some(parent) = std::path::Path::new(path).parent() {
         open::that(parent).ok();
@@ -1204,7 +818,7 @@ fn sparkline(ui: &mut egui::Ui, data: &[f32]) {
     let w = ui.available_width().min(340.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 48.0), egui::Sense::hover());
     ui.painter()
-        .rect_filled(rect, egui::Rounding::same(6.0), theme::bg_card());
+        .rect_filled(rect, egui::CornerRadius::same(6), theme::bg_card());
     if data.len() < 2 {
         return;
     }
@@ -1236,7 +850,7 @@ fn render_preview(
     };
     ui.add_space(4.0);
     if let Some(tex) = thumb {
-        let [tw, th] = tex.size();
+        let [tw, th] = tex.resolution();
         // Keep portrait thumbnails from making the fixed-size dialog taller
         // than the viewport. Both dimensions are caps, not a forced aspect.
         let scale = (200.0_f32 / tw.max(1) as f32)
@@ -1248,14 +862,14 @@ fn render_preview(
     ui.horizontal(|ui| {
         if !pv.channel.is_empty() {
             ui.label(
-                egui::RichText::new(format!("👤 {}", pv.channel))
+                egui::RichText::new(format!("\u{e4c2} {}", pv.channel))
                     .color(theme::text_muted())
                     .size(12.0),
             );
         }
         if !pv.duration.is_empty() {
             ui.label(
-                egui::RichText::new(format!("⏱ {}", pv.duration))
+                egui::RichText::new(format!("\u{e19a} {}", pv.duration))
                     .color(theme::text_muted())
                     .size(12.0),
             );
@@ -1306,6 +920,48 @@ fn render_preview(
             }
         }
     });
+}
+
+/// Tamanho e quadros por segundo do GIF, guardados como "gif:largura:fps".
+fn gif_options(ui: &mut egui::Ui, preset: &mut String, from_gif: bool, pt: bool) {
+    let default = if from_gif { "gif:0:0" } else { "gif:480:12" };
+    if !preset.starts_with("gif:") {
+        *preset = default.to_string();
+    }
+    let mut v = preset[4..].split(':').map(|n| n.parse::<u32>().unwrap_or(0));
+    let (mut width, mut fps) = (v.next().unwrap_or(0), v.next().unwrap_or(0));
+    let mut row = |label: &str, value: &mut u32, options: &[(u32, &str)]| {
+        ui.label(label);
+        ui.horizontal_wrapped(|ui| {
+            for (n, text) in options {
+                if ui.add(theme::choice(*text, *value == *n)).clicked() {
+                    *value = *n;
+                }
+            }
+        });
+        ui.add_space(6.0);
+    };
+    row(
+        if pt { "Largura do GIF" } else { "GIF width" },
+        &mut width,
+        &[(320, "320 px"), (480, "480 px"), (720, "720 px"), (0, "Original")],
+    );
+    row(
+        if pt { "Quadros por segundo" } else { "Frames per second" },
+        &mut fps,
+        &[(8, "8"), (12, "12"), (24, "24"), (0, "Original")],
+    );
+    *preset = format!("gif:{width}:{fps}");
+    ui.label(
+        egui::RichText::new(if pt {
+            "GIF pesa muito. Para vídeo longo, use um trecho curto."
+        } else {
+            "GIFs get heavy. For a long video, use a short clip."
+        })
+        .color(theme::text_faint())
+        .size(12.0),
+    );
+    ui.add_space(6.0);
 }
 
 fn free_space(folder: &std::path::Path) -> Option<i64> {
@@ -1422,16 +1078,20 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
             let mut new_live_from_start = live_from_start;
 
             let is_convert = media_type == MediaType::Convert;
+            // Link direto de imagem: só há o que guardar, nada a escolher.
+            let image = preview.as_ref().and_then(|p| p.image).filter(|_| !is_convert);
             let formats: Vec<(&str, &str)> = match media_type {
                 MediaType::Music => vec![("mp3", "mp3"), ("m4a", "m4a"), ("opus", "opus"), ("flac", "flac")],
-                MediaType::Video => crate::download::engine::video_profiles()
-                    .iter()
-                    .map(|profile| (profile.extension, profile.label))
-                    .collect(),
+                MediaType::Video => match image {
+                    Some(ext) => vec![(ext, ext)],
+                    None => crate::download::engine::video_profiles()
+                        .iter()
+                        .map(|profile| (profile.extension, profile.label))
+                        .chain([("gif", "GIF")])
+                        .collect(),
+                },
                 MediaType::Convert => {
-                    crate::download::engine::output_formats(
-                        crate::download::engine::categorize(&source_file),
-                    )
+                    crate::download::engine::formats_for(&[&source_file])
                     .into_iter()
                     .map(|format| (format, format))
                     .collect()
@@ -1476,7 +1136,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
             // partially off-screen on displays smaller than 1920x1080
             // (e.g. 1366x768), where a fixed 500x580+ window would push its
             // header or the Confirmar/Cancelar row past the visible area.
-            let screen_rect = ctx.screen_rect();
+            let screen_rect = ctx.content_rect();
             let win_width = 500.0_f32.min(screen_rect.width() - 24.0).max(280.0);
             win_height = win_height.min(screen_rect.height() - 24.0).max(240.0);
             // Reserve space for the fixed header (title + separator) and the
@@ -1488,7 +1148,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                 .fixed_size([win_width, win_height])
                 .show(ctx, |ui| {
                     ui.label(
-                        egui::RichText::new(window_title).size(18.0).color(theme::accent()),
+                        egui::RichText::new(window_title).size(18.0).color(theme::accent_text()),
                     );
                     ui.separator();
                     ui.add_space(6.0);
@@ -1540,7 +1200,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                         new_folder_path = std::path::PathBuf::from(&path_edit);
                         if ui
                             .add(
-                                egui::Button::new(egui::RichText::new("📁").color(Color32::WHITE))
+                                egui::Button::new(egui::RichText::new("\u{e24a}").color(theme::on_accent()))
                                     .fill(theme::accent()),
                             )
                             .clicked()
@@ -1552,7 +1212,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                     });
                     ui.add_space(6.0);
 
-                    ui.checkbox(&mut new_create_subfolder, s.f_subfolder);
+                    theme::check(ui, &mut new_create_subfolder, s.f_subfolder);
                     if new_create_subfolder {
                         ui.horizontal(|ui| {
                             ui.label(s.f_name);
@@ -1567,11 +1227,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                             let is_selected = new_format == *format;
                             if ui
                                 .add(
-                                    egui::Button::new(*label).fill(if is_selected {
-                                        theme::accent()
-                                    } else {
-                                        theme::bg_card()
-                                    }),
+                                    theme::choice(*label, is_selected),
                                 )
                                 .clicked()
                             {
@@ -1604,12 +1260,12 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                         ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new(if pt {
-                                format!("⚙  Motor: {}  ·  troque em Configurações para mais fidelidade", eng)
+                                format!("\u{e272}  Motor: {}  ·  troque em Configurações para mais fidelidade", eng)
                             } else {
-                                format!("⚙  Engine: {}  ·  change it in Settings for higher fidelity", eng)
+                                format!("\u{e272}  Engine: {}  ·  change it in Settings for higher fidelity", eng)
                             })
                             .color(theme::text_faint())
-                            .size(11.0),
+                            .size(12.0),
                         );
                     }
                     ui.add_space(6.0);
@@ -1636,11 +1292,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                     new_convert_preset == val
                                 };
                                 if ui
-                                    .add(egui::Button::new(label).fill(if sel {
-                                        theme::accent()
-                                    } else {
-                                        theme::bg_card()
-                                    }))
+                                    .add(theme::choice(label, sel))
                                     .clicked()
                                     && !sel
                                 {
@@ -1677,18 +1329,27 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                         ui.add_space(6.0);
                     }
 
-                    if !is_convert {
+                    let from_gif = is_convert
+                        && source_file.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+                    // De imagem parada não há tamanho nem ritmo a escolher.
+                    let moves = !is_convert
+                        || from_gif
+                        || crate::download::engine::categorize(&source_file)
+                            == crate::download::engine::FileCategory::Video;
+                    if new_format == "gif" && image.is_none() && moves {
+                        gif_options(ui, &mut new_convert_preset, from_gif, pt);
+                    } else if new_convert_preset.starts_with("gif:") {
+                        new_convert_preset.clear();
+                    }
+
+                    if !is_convert && image.is_none() {
                         ui.label(s.f_quality);
                         ui.horizontal(|ui| {
                             for q in &qualities {
                                 let is_selected = new_quality == *q;
                                 if ui
                                     .add(
-                                        egui::Button::new(*q).fill(if is_selected {
-                                            theme::accent()
-                                        } else {
-                                            theme::bg_card()
-                                        }),
+                                        theme::choice(crate::ui::i18n::quality(app.config.lang == crate::ui::i18n::Lang::Pt, q), is_selected),
                                     )
                                     .clicked()
                                 {
@@ -1705,13 +1366,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                     ui.horizontal_wrapped(|ui| {
                                         let best_selected = new_max_height.is_none();
                                         if ui
-                                            .add(egui::Button::new(s.res_best).fill(
-                                                if best_selected {
-                                                    theme::accent()
-                                                } else {
-                                                    theme::bg_card()
-                                                },
-                                            ))
+                                            .add(theme::choice(s.res_best, best_selected))
                                             .clicked()
                                         {
                                             new_max_height = None;
@@ -1719,13 +1374,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                         for h in pv.resolutions.iter().take(6) {
                                             let sel = new_max_height == Some(*h);
                                             if ui
-                                                .add(egui::Button::new(format!("{}p", h)).fill(
-                                                    if sel {
-                                                        theme::accent()
-                                                    } else {
-                                                        theme::bg_card()
-                                                    },
-                                                ))
+                                                .add(theme::choice(format!("{}p", h), sel))
                                                 .clicked()
                                             {
                                                 new_max_height = Some(*h);
@@ -1737,7 +1386,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                             }
                         }
 
-                        ui.checkbox(&mut new_clip_enabled, s.clip_label);
+                        theme::check(ui, &mut new_clip_enabled, s.clip_label);
                         if new_clip_enabled {
                             ui.horizontal(|ui| {
                                 ui.label(s.clip_from);
@@ -1757,20 +1406,20 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
 
                         if is_live {
                             ui.add_space(6.0);
-                            egui::Frame::none()
+                            egui::Frame::NONE
                                 .fill(theme::bg_card_hover())
-                                .rounding(egui::Rounding::same(8.0))
-                                .inner_margin(egui::Margin::same(10.0))
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(egui::Margin::same(10))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             egui::RichText::new(if pt {
-                                                "🔴 AO VIVO"
+                                                "\u{e3ee} AO VIVO"
                                             } else {
-                                                "🔴 LIVE"
+                                                "\u{e3ee} LIVE"
                                             })
                                             .color(theme::danger())
-                                            .strong(),
+                                            .family(theme::bold()),
                                         );
                                         ui.label(
                                             egui::RichText::new(if pt {
@@ -1799,7 +1448,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                     );
                                 });
                         } else if media_type == MediaType::Video {
-                            ui.checkbox(&mut new_live_from_start, s.live_label);
+                            theme::check(ui, &mut new_live_from_start, s.live_label);
                         }
                     }
                         });
@@ -1819,7 +1468,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                     let confirm_label = if is_convert { s.btn_convert } else { s.btn_confirm };
                     if ui
                         .add(
-                            egui::Button::new(egui::RichText::new(confirm_label).color(Color32::WHITE))
+                            egui::Button::new(egui::RichText::new(confirm_label).color(theme::on_accent()))
                                 .fill(theme::accent())
                                 .min_size(egui::vec2(200.0, 36.0)),
                         )
@@ -1969,6 +1618,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                                 is_audio: captured_media_type == MediaType::Music,
                                                 format: captured_format.clone(),
                                                 quality: captured_quality.clone(),
+                                                gif: captured_preset.clone(),
                                                 max_height: captured_max_height,
                                                 subtitle_langs: captured_subs,
                                                 clip: captured_clip,
@@ -2081,7 +1731,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                 egui::RichText::new(s.live_recording)
                                 .color(theme::danger())
                                 .size(16.0)
-                                .strong(),
+                                .family(theme::bold()),
                             );
                             ui.add_space(2.0);
                             let sub = if msg.contains("Finaliz") || msg.contains("Finali") {
@@ -2104,18 +1754,18 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                 .unwrap_or(0);
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "⏱ {:02}:{:02}:{:02}   ·   💾 {}",
+                                    "\u{e19a} {:02}:{:02}:{:02}   ·   \u{e248} {}",
                                     elapsed / 3600,
                                     (elapsed % 3600) / 60,
                                     elapsed % 60,
                                     crate::download::engine::format_size(live_bytes as i64),
                                 ))
                                 .color(theme::text())
-                                .strong(),
+                                .family(theme::bold()),
                             );
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "⬇  {}/s",
+                                    "\u{e20c}  {}/s",
                                     crate::download::engine::format_size(speed as i64)
                                 ))
                                 .color(theme::text_muted())
@@ -2128,7 +1778,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                     .add(
                                         egui::Button::new(
                                             egui::RichText::new(s.live_stop_save)
-                                            .color(Color32::WHITE),
+                                            .color(theme::on_accent()),
                                         )
                                         .fill(theme::accent())
                                         .min_size(egui::vec2(150.0, 34.0)),
@@ -2219,16 +1869,16 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                 ui.add_space(8.0);
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "⬇  {}/s",
+                                        "\u{e20c}  {}/s",
                                         crate::download::engine::format_size(speed as i64)
                                     ))
-                                    .color(theme::accent())
-                                    .strong(),
+                                    .color(theme::accent_text())
+                                    .family(theme::bold()),
                                 );
                                 if live_bytes > 0 {
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "💾 {} {}",
+                                            "\u{e248} {} {}",
                                             crate::download::engine::format_size(live_bytes as i64),
                                             s.dl_bytes_label
                                         ))
@@ -2271,7 +1921,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                     ui.vertical_centered(|ui: &mut egui::Ui| {
                         ui.label(
                             egui::RichText::new(s.dl_completed)
-                                .color(theme::accent())
+                                .color(theme::accent_text())
                                 .size(16.0),
                         );
                         ui.add_space(8.0);
@@ -2280,7 +1930,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                         ui.horizontal(|ui: &mut egui::Ui| {
                             if ui
                                 .add(
-                                    egui::Button::new(egui::RichText::new(s.btn_open_folder).color(Color32::WHITE))
+                                    egui::Button::new(egui::RichText::new(s.btn_open_folder).color(theme::on_accent()))
                                         .fill(theme::accent()),
                                 )
                                 .clicked()
@@ -2319,7 +1969,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                         ui.add_space(12.0);
                         if ui
                             .add(
-                                egui::Button::new(egui::RichText::new(s.btn_close).color(Color32::WHITE))
+                                egui::Button::new(egui::RichText::new(s.btn_close).color(theme::on_accent()))
                                     .fill(theme::accent()),
                             )
                             .clicked()

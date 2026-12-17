@@ -7,7 +7,8 @@ use crate::updater::{UpdateState, CURRENT_VERSION};
 
 /// Faixa no topo da janela quando há versão nova. Deve ser chamada antes dos
 /// painéis laterais/central (o egui reserva o espaço na ordem de criação).
-pub fn render_banner(app: &mut App, ctx: &egui::Context) {
+pub fn render_banner(app: &mut App, root: &mut egui::Ui) {
+    let ctx = &root.ctx().clone();
     let state = app.app_update.lock().unwrap().clone();
     let pt = app.config.lang == Lang::Pt;
     let show = match &state {
@@ -22,23 +23,23 @@ pub fn render_banner(app: &mut App, ctx: &egui::Context) {
     }
 
     let mut action: Option<BannerAction> = None;
-    egui::TopBottomPanel::top("app_update_banner")
+    egui::Panel::top("app_update_banner")
         .frame(
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(theme::accent_soft())
-                .inner_margin(egui::Margin::symmetric(16.0, 8.0)),
+                .inner_margin(egui::Margin::symmetric(16, 8)),
         )
-        .show(ctx, |ui| {
+        .show(root, |ui| {
             ui.horizontal_wrapped(|ui| match &state {
                 UpdateState::Available(info) => {
                     ui.label(
                         egui::RichText::new(if pt {
-                            format!("✨ Lumen Stream {} disponível (você tem a {})", info.version, CURRENT_VERSION)
+                            format!(concat!("\u{e6a2} ", brand!(), " {} disponível (você tem a {})"), info.version, CURRENT_VERSION)
                         } else {
-                            format!("✨ Lumen Stream {} is available (you have {})", info.version, CURRENT_VERSION)
+                            format!(concat!("\u{e6a2} ", brand!(), " {} is available (you have {})"), info.version, CURRENT_VERSION)
                         })
                         .color(theme::text())
-                        .strong(),
+                        .family(theme::bold()),
                     );
                     ui.add_space(8.0);
                     if ui
@@ -60,7 +61,7 @@ pub fn render_banner(app: &mut App, ctx: &egui::Context) {
                     {
                         action = Some(BannerAction::Skip(info.version.clone()));
                     }
-                    if ui.add(theme::ghost_button("✕")).on_hover_text(if pt { "Lembrar depois" } else { "Remind me later" }).clicked() {
+                    if ui.add(theme::ghost_button("\u{e4f6}")).on_hover_text(if pt { "Lembrar depois" } else { "Remind me later" }).clicked() {
                         action = Some(BannerAction::Close);
                     }
                 }
@@ -82,12 +83,12 @@ pub fn render_banner(app: &mut App, ctx: &egui::Context) {
                 UpdateState::Ready { version, .. } => {
                     ui.label(
                         egui::RichText::new(if pt {
-                            format!("✔ Versão {version} baixada e verificada. O app vai fechar e reabrir atualizado.")
+                            format!("\u{e184} Versão {version} baixada e verificada. O app vai fechar e reabrir atualizado.")
                         } else {
-                            format!("✔ Version {version} downloaded and verified. The app will close and reopen updated.")
+                            format!("\u{e184} Version {version} downloaded and verified. The app will close and reopen updated.")
                         })
                         .color(theme::text())
-                        .strong(),
+                        .family(theme::bold()),
                     );
                     ui.add_space(8.0);
                     let busy = app.busy_for_update();
@@ -142,8 +143,8 @@ pub fn settings_card(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.label(
             egui::RichText::new(if pt { "Atualizações do app" } else { "App updates" })
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(8.0);
         ui.label(format!("{} {}", if pt { "Versão instalada:" } else { "Installed version:" }, CURRENT_VERSION));
@@ -167,7 +168,7 @@ pub fn settings_card(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 .color(theme::text_faint())
                 .size(12.0),
             )
-            .wrap(true),
+            .wrap(),
         );
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
@@ -181,12 +182,12 @@ pub fn settings_card(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             match &state {
                 UpdateState::Idle => {}
                 UpdateState::Checking => {
-                    ui.add(egui::Spinner::new().color(theme::accent()));
+                    ui.add(egui::Spinner::new().color(theme::accent_text()));
                 }
                 UpdateState::UpToDate => {
                     ui.label(
-                        egui::RichText::new(if pt { "✔ Você está na versão mais recente" } else { "✔ You're on the latest version" })
-                            .color(theme::accent()),
+                        egui::RichText::new(if pt { "\u{e184} Você está na versão mais recente" } else { "\u{e184} You're on the latest version" })
+                            .color(theme::accent_text()),
                     );
                 }
                 UpdateState::Available(info) => {
@@ -211,7 +212,7 @@ pub fn settings_card(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                         } else {
                             format!("Version {version} ready — use the banner at the top to restart.")
                         })
-                        .color(theme::accent()),
+                        .color(theme::accent_text()),
                     );
                 }
                 UpdateState::Error(e) => {
@@ -220,7 +221,7 @@ pub fn settings_card(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                             egui::RichText::new(format!("{} {e}", if pt { "Falha:" } else { "Failed:" }))
                                 .color(theme::danger()),
                         )
-                        .wrap(true),
+                        .wrap(),
                     );
                 }
             }

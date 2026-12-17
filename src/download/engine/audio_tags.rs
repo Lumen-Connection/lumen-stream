@@ -38,10 +38,74 @@ pub fn read_audio_tags(path: &str) -> AudioTags {
     t
 }
 
-pub fn write_audio_tags(path: &str, t: &AudioTags) -> Result<(), Box<dyn std::error::Error>> {
+/// O que fazer com a capa ao salvar.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CoverEdit {
+    Keep,
+    /// JPEG pronto, vindo de [`cover_jpeg`].
+    Set(Vec<u8>),
+    Remove,
+}
+
+/// Lado maior da capa gravada: nítida em tela cheia sem pesar em cada arquivo.
+const COVER_SIDE: u32 = 1200;
+
+/// Prepara qualquer imagem para virar capa: em pé, no máximo 1200 px, JPEG.
+pub fn cover_jpeg(image: &std::path::Path) -> Option<Vec<u8>> {
+    use image::{DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
+    let mut decoder = ImageReader::open(image).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    // Foto de celular vem deitada, com a rotação numa etiqueta.
+    let turn = decoder.orientation().ok();
+    let mut img = DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(turn) = turn {
+        img.apply_orientation(turn);
+    }
+    if img.width().max(img.height()) > COVER_SIDE {
+        img = img.resize(COVER_SIDE, COVER_SIDE, image::imageops::FilterType::Lanczos3);
+    }
+    // JPEG não tem transparência: compõe sobre branco.
+    let rgba = img.to_rgba8();
+    let flat = RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0;
+        let over = |c: u8| ((c as u32 * a as u32 + 255 * (255 - a as u32)) / 255) as u8;
+        Rgb([over(r), over(g), over(b)])
+    });
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, 90).encode_image(&flat).ok()?;
+    Some(out)
+}
+
+const APE_FRONT: &str = "Cover Art (Front)";
+
+/// A etiqueta APE inteira, nos formatos que a usam como principal.
+fn ape_tag(path: &str) -> Option<lofty::ape::ApeTag> {
+    use lofty::config::ParseOptions;
+    use lofty::file::{AudioFile, FileType};
+    let mut f = std::fs::File::open(path).ok()?;
+    let opts = ParseOptions::new();
+    match FileType::from_path(path)? {
+        FileType::WavPack => lofty::wavpack::WavPackFile::read_from(&mut f, opts).ok()?.ape().cloned(),
+        FileType::Ape => lofty::ape::ApeFile::read_from(&mut f, opts).ok()?.ape().cloned(),
+        FileType::Mpc => lofty::musepack::MpcFile::read_from(&mut f, opts).ok()?.ape().cloned(),
+        _ => None,
+    }
+}
+
+/// Capa de WavPack, APE e Musepack, que a leitura genérica do lofty não traz.
+pub fn ape_cover(path: &str) -> Option<Vec<u8>> {
+    use lofty::tag::ItemValue;
+    let tag = ape_tag(path)?;
+    let ItemValue::Binary(bytes) = tag.get(APE_FRONT)?.value() else { return None };
+    let pic = lofty::picture::Picture::from_ape_bytes(APE_FRONT, bytes).ok()?;
+    Some(pic.data().to_vec())
+}
+
+pub fn write_audio_tags(path: &str, t: &AudioTags, cover: &CoverEdit) -> Result<(), Box<dyn std::error::Error>> {
     use lofty::config::WriteOptions;
+    use lofty::picture::{MimeType, Picture, PictureType};
+    use lofty::ape::ApeItem;
     use lofty::prelude::{Accessor, ItemKey, TagExt, TaggedFileExt};
-    use lofty::tag::Tag;
+    use lofty::tag::{ItemValue, Tag};
 
     let mut tagged = lofty::read_from_path(path)?;
     let tag_type = tagged.primary_tag_type();
@@ -85,6 +149,122 @@ pub fn write_audio_tags(path: &str, t: &AudioTags) -> Result<(), Box<dyn std::er
         tag.insert_text(ItemKey::InitialKey, t.key.trim().to_string());
     }
 
+    // WavPack, APE e Musepack guardam a capa numa etiqueta APE que a tag genérica não
+    // enxerga: salvar por ela apagaria a capa. Esses ficam para depois do save.
+    let ape = tag_type == lofty::tag::TagType::Ape;
+    let kept = if ape { ape_tag(path).and_then(|t| t.get(APE_FRONT).cloned()) } else { None };
+    if *cover != CoverEdit::Keep && !ape {
+        while tag.picture_count() > 0 {
+            tag.remove_picture(0);
+        }
+    }
+    if let (CoverEdit::Set(jpeg), false) = (cover, ape) {
+        let picture = Picture::unchecked(jpeg.clone())
+            .pic_type(PictureType::CoverFront)
+            .mime_type(MimeType::Jpeg)
+            .build();
+        tag.push_picture(picture);
+    }
     tag.save_to_path(path, WriteOptions::default())?;
+
+    if ape {
+        let mut t = ape_tag(path).ok_or("não consegui reler a etiqueta APE")?;
+        t.remove(APE_FRONT);
+        let item = match cover {
+            CoverEdit::Keep => kept,
+            CoverEdit::Set(jpeg) => {
+                let pic = Picture::unchecked(jpeg.clone()).pic_type(PictureType::CoverFront).mime_type(MimeType::Jpeg).build();
+                Some(ApeItem::new(APE_FRONT.into(), ItemValue::Binary(pic.as_ape_bytes()))?)
+            }
+            CoverEdit::Remove => None,
+        };
+        if let Some(item) = item {
+            t.insert(item);
+        }
+        t.save_to_path(path, WriteOptions::default())?;
+        return Ok(());
+    }
+
+    // Um MP3 pode ter mais de um bloco de tags; a capa antiga não pode sobrar em outro.
+    if *cover != CoverEdit::Keep {
+        let others: Vec<_> = tagged
+            .tags()
+            .iter()
+            .filter(|x| x.tag_type() != tag_type && x.picture_count() > 0)
+            .map(|x| x.tag_type())
+            .collect();
+        for kind in others {
+            if let Some(other) = tagged.tag_mut(kind) {
+                while other.picture_count() > 0 {
+                    other.remove_picture(0);
+                }
+                other.save_to_path(path, WriteOptions::default())?;
+            }
+        }
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Em todo formato que a biblioteca toca e aceita etiquetas. Precisa do ffmpeg do
+    /// app para criar as amostras: `cargo test -- --ignored edits_survive`.
+    #[tokio::test]
+    #[ignore]
+    async fn edits_survive_in_every_format() {
+        use crate::music::covers::{Art, read_art};
+        // Como no app: um console por processo às vezes derruba o ffmpeg no meio.
+        let ff = |exe: &std::path::Path| {
+            let mut cmd = std::process::Command::new(exe);
+            cmd.stdin(std::process::Stdio::null());
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x08000000);
+            cmd
+        };
+        let eng = crate::download::engine::DownloadEngine::new(std::env::temp_dir()).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("origem.png"); // "capa.png" contaria como capa da pasta
+        image::RgbaImage::from_pixel(1600, 900, image::Rgba([200, 30, 60, 255])).save(&png).unwrap();
+        let jpeg = cover_jpeg(&png).unwrap();
+        assert_eq!(image::load_from_memory(&jpeg).unwrap().width(), COVER_SIDE);
+
+        for ext in ["mp3", "m4a", "flac", "opus", "ogg", "wav", "aiff", "aac", "wv"] {
+            let file = dir.path().join(format!("a.{ext}"));
+            let ok = ff(eng.ffmpeg_path())
+                .args(["-loglevel", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=d=2", "-metadata", "title=Velho"])
+                .arg(&file)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "{ext}");
+            let path = file.to_string_lossy().to_string();
+            let art = || read_art(&Art::Track(path.clone()));
+            let mut t = read_audio_tags(&path);
+            t.title = "Maçã №1".into();
+            t.artist = "Ação".into();
+            t.album = "Disco".into();
+            write_audio_tags(&path, &t, &CoverEdit::Set(jpeg.clone())).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            let back = read_audio_tags(&path);
+            assert_eq!((back.title.as_str(), back.artist.as_str(), back.album.as_str()), ("Maçã №1", "Ação", "Disco"), "{ext}");
+            assert_eq!(art().as_deref(), Some(&jpeg[..]), "{ext}: capa");
+
+            // Mexer só no texto preserva a capa; trocar não empilha duas; tirar, tira.
+            write_audio_tags(&path, &t, &CoverEdit::Keep).unwrap();
+            assert!(art().is_some(), "{ext}: capa sumiu");
+            write_audio_tags(&path, &t, &CoverEdit::Set(jpeg.clone())).unwrap();
+            use lofty::prelude::TaggedFileExt;
+            let pics: usize = lofty::read_from_path(&file).unwrap().tags().iter().map(|t| t.pictures().len()).sum();
+            let pics = pics + ape_cover(&path).is_some() as usize;
+            assert_eq!(pics, 1, "{ext}");
+            let plays = ff(eng.ffmpeg_path())
+                .args(["-loglevel", "error", "-nostdin", "-xerror", "-i", &path, "-map", "0:a", "-f", "null", "-"])
+                .output()
+                .unwrap();
+            assert!(plays.status.success(), "{ext}: {}", String::from_utf8_lossy(&plays.stderr));
+            write_audio_tags(&path, &t, &CoverEdit::Remove).unwrap();
+            assert!(art().is_none(), "{ext}: capa ficou");
+        }
+    }
 }

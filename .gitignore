@@ -1,4 +1,5 @@
 /target
 /dist
-# Documento de trabalho das tasks do release — não é artefato do projeto.
+# Documentos de trabalho das tasks do release — não são artefatos do projeto.
 /Task.md
+/Context.md

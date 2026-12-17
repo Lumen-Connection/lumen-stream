@@ -35,6 +35,8 @@ pub struct DownloadOptions {
     pub is_audio: bool,
     pub format: String,
     pub quality: String,
+    /// Tamanho e quadros quando `format` é "gif" (ver `images::gif_options`).
+    pub gif: String,
     pub max_height: Option<u32>,
     pub subtitle_langs: Option<String>,
     pub clip: Option<(String, String)>,
@@ -54,6 +56,7 @@ impl Default for DownloadOptions {
             is_audio: false,
             format: "mp4".to_string(),
             quality: "best".to_string(),
+            gif: String::new(),
             max_height: None,
             subtitle_langs: None,
             clip: None,
@@ -90,6 +93,8 @@ pub struct VideoPreview {
     pub est_size_audio: Option<i64>,
     pub thumbnail: Option<ThumbImage>,
     pub is_live: bool,
+    /// Link direto de imagem: a extensão em que ela será guardada.
+    pub image: Option<&'static str>,
 }
 
 pub fn format_duration(secs: i64) -> String {
@@ -198,7 +203,7 @@ pub fn organize_subfolder(organize_by: &str, media_type: &str, channel: &str) ->
 pub fn is_audio_format(format: &str) -> bool {
     matches!(
         format,
-        "mp3" | "m4a" | "aac" | "opus" | "ogg" | "wav" | "flac"
+        "mp3" | "m4a" | "aac" | "opus" | "ogg" | "wav" | "flac" | "aiff"
     )
 }
 
@@ -221,11 +226,12 @@ pub fn categorize(path: &Path) -> FileCategory {
         .unwrap_or_default();
 
     match ext.as_str() {
-        "mp3" | "m4a" | "aac" | "opus" | "ogg" | "oga" | "wav" | "flac" | "wma" | "aiff"
-        | "alac" => FileCategory::Audio,
+        "mp3" | "m4a" | "aac" | "opus" | "ogg" | "oga" | "wav" | "flac" | "wma" | "aiff" | "aif"
+        | "alac" | "caf" | "ac3" | "eac3" | "dts" | "ape" | "wv" | "tta" | "mka" | "amr" => FileCategory::Audio,
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "flv" | "wmv" | "m4v" | "mpeg" | "mpg"
-        | "3gp" | "ts" | "m2ts" => FileCategory::Video,
-        "jpg" | "jpeg" | "png" | "webp" | "bmp" | "tiff" | "tif" | "gif" | "heic" | "ico" => {
+        | "3gp" | "3g2" | "ts" | "mts" | "m2ts" | "vob" | "ogv" | "asf" => FileCategory::Video,
+        "jpg" | "jpeg" | "png" | "webp" | "bmp" | "tiff" | "tif" | "gif" | "heic" | "heif" | "ico"
+        | "avif" | "psd" | "tga" | "jp2" => {
             FileCategory::Image
         }
         "pdf" => FileCategory::Document,
@@ -236,13 +242,33 @@ pub fn categorize(path: &Path) -> FileCategory {
     }
 }
 
-pub fn output_formats(category: FileCategory) -> Vec<&'static str> {
+/// Saídas possíveis para uma seleção: o que serve a todos os arquivos. GIF abre
+/// como imagem, mas também se mexe, então pode virar vídeo.
+pub fn formats_for<P: AsRef<Path>>(files: &[P]) -> Vec<&'static str> {
+    let one = |p: &P| {
+        let p = p.as_ref();
+        let mut f = output_formats(categorize(p));
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif")) {
+            f.splice(0..0, ["mp4", "webm"]);
+        }
+        f
+    };
+    let mut it = files.iter();
+    let mut out = it.next().map(one).unwrap_or_default();
+    for p in it {
+        let f = one(p);
+        out.retain(|x| f.contains(x));
+    }
+    out
+}
+
+fn output_formats(category: FileCategory) -> Vec<&'static str> {
     match category {
-        FileCategory::Audio => vec!["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac"],
+        FileCategory::Audio => vec!["mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "aiff"],
         FileCategory::Video => vec![
             "mp4", "mkv", "webm", "avi", "mov", "gif", "mp3", "m4a", "wav",
         ],
-        FileCategory::Image => vec!["jpg", "png", "webp", "bmp", "tiff", "gif", "pdf"],
+        FileCategory::Image => vec!["jpg", "png", "webp", "avif", "gif", "bmp", "tiff", "ico", "pdf"],
         FileCategory::Document => vec!["png", "jpg", "txt", "md"],
         FileCategory::Office => vec!["pdf", "txt", "md"],
         // md → md não faz sentido; motor nativo sempre.
@@ -352,6 +378,15 @@ mod tests {
         assert!(output_formats(FileCategory::Markdown).contains(&"html"));
         assert!(!output_formats(FileCategory::Markdown).contains(&"md"));
         assert!(output_formats(FileCategory::Unknown).is_empty());
+    }
+
+    #[test]
+    fn mixed_selection_offers_only_what_fits_all() {
+        assert!(formats_for(&["a.gif"]).contains(&"mp4"));
+        assert!(!formats_for(&["a.gif", "b.png"]).contains(&"mp4"));
+        assert!(formats_for(&["a.gif", "b.psd"]).contains(&"avif"));
+        assert_eq!(formats_for(&["a.mp4", "b.docx"]), Vec::<&str>::new());
+        assert_eq!(formats_for::<&str>(&[]), Vec::<&str>::new());
     }
 
     #[test]

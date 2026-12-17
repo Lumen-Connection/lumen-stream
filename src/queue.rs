@@ -99,7 +99,7 @@ impl Queue {
         if saved.is_empty() {
             let _ = std::fs::remove_file(path);
         } else if let Ok(json) = serde_json::to_string_pretty(&saved) {
-            let _ = std::fs::write(path, json);
+            let _ = crate::paths::write_atomic(path, json.as_bytes());
         }
     }
 
@@ -328,6 +328,7 @@ impl Queue {
                     is_audio: is_music,
                     format: format.clone(),
                     quality: quality.clone(),
+                    gif: String::new(),
                     max_height: None,
                     subtitle_langs: subs,
                     clip: None,
@@ -355,7 +356,8 @@ impl Queue {
                             &url,
                             &title,
                             if is_music { "music" } else { "video" },
-                            &format,
+                            // Link direto de imagem sai no formato dele, não no pedido.
+                            &p.extension().map_or(format.clone(), |e| e.to_string_lossy().to_lowercase()),
                             &quality,
                             &folder.to_string_lossy(),
                             &p.to_string_lossy(),

@@ -16,13 +16,13 @@ pub fn render(
 
     // Em janela estreita os botões de ação descem para uma linha própria, em vez
     // de ficarem alinhados à direita do título e saírem pela borda.
-    let narrow = theme::is_narrow(ui);
+    let narrow = ui.available_width() < 560.0;
     if narrow {
         ui.label(
             egui::RichText::new(title)
                 .color(theme::text())
                 .size(18.0)
-                .strong(),
+                .family(theme::bold()),
         );
         ui.add_space(4.0);
     }
@@ -32,7 +32,7 @@ pub fn render(
                 egui::RichText::new(title)
                     .color(theme::text())
                     .size(18.0)
-                    .strong(),
+                    .family(theme::bold()),
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -45,7 +45,7 @@ pub fn render(
             }
             if !history.is_empty()
                 && ui
-                    .add(theme::ghost_button("⬇ .zip"))
+                    .add(theme::ghost_button("\u{e20c} .zip"))
                     .on_hover_text(s.hist_export)
                     .clicked()
             {
@@ -57,7 +57,7 @@ pub fn render(
             }
             if media_type == "music"
                 && !history.is_empty()
-                && ui.add(theme::ghost_button("🎵 Playlist")).clicked()
+                && ui.add(theme::ghost_button("\u{e340} Playlist")).clicked()
             {
                 let entries: Vec<(String, String)> = history
                     .iter()
@@ -72,10 +72,10 @@ pub fn render(
     if !app.selected.is_empty() {
         let mut bulk_delete = false;
         let mut bulk_zip = false;
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(theme::accent_soft())
-            .rounding(egui::Rounding::same(8.0))
-            .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
@@ -84,13 +84,13 @@ pub fn render(
                             app.selected.len(),
                             if pt { "selecionado(s)" } else { "selected" }
                         ))
-                        .color(theme::accent())
-                        .strong(),
+                        .color(theme::accent_text())
+                        .family(theme::bold()),
                     );
-                    if ui.add(theme::ghost_button(if pt { "🗑 Excluir" } else { "🗑 Delete" })).clicked() {
+                    if ui.add(theme::ghost_button(if pt { "\u{e4a6} Excluir" } else { "\u{e4a6} Delete" })).clicked() {
                         bulk_delete = true;
                     }
-                    if ui.add(theme::ghost_button("⬇ .zip")).clicked() {
+                    if ui.add(theme::ghost_button("\u{e20c} .zip")).clicked() {
                         bulk_zip = true;
                     }
                     if ui.add(theme::ghost_button(if pt { "Limpar seleção" } else { "Clear" })).clicked() {
@@ -138,7 +138,7 @@ pub fn render(
                 .text_color(theme::text()),
         );
         let all = if app.config.lang == crate::ui::i18n::Lang::Pt { "Todos" } else { "All" };
-        egui::ComboBox::from_id_source(format!("fmt_filter_{}", media_type))
+        egui::ComboBox::from_id_salt(format!("fmt_filter_{}", media_type))
             .selected_text(if app.history_format_filter.is_empty() {
                 all.to_string()
             } else {
@@ -150,13 +150,8 @@ pub fn render(
                     ui.selectable_value(&mut app.history_format_filter, f.clone(), f);
                 }
             });
-        let fav_fill = if app.history_fav_only {
-            theme::accent()
-        } else {
-            theme::bg_card()
-        };
         if ui
-            .add(egui::Button::new(egui::RichText::new("⭐").color(theme::text())).fill(fav_fill))
+            .add(theme::choice("\u{e46a}", app.history_fav_only))
             .on_hover_text(if app.config.lang == crate::ui::i18n::Lang::Pt {
                 "Só favoritos"
             } else {
@@ -205,11 +200,11 @@ pub fn render(
                         ui.columns(cols, |c| {
                             for (k, entry) in chunk.iter().enumerate() {
                                 let ui = &mut c[k];
-                                egui::Frame::none()
+                                egui::Frame::NONE
                                     .fill(theme::bg_card())
                                     .stroke(egui::Stroke::new(1.0_f32, theme::border()))
-                                    .rounding(egui::Rounding::same(8.0))
-                                    .inner_margin(egui::Margin::same(10.0))
+                                    .corner_radius(egui::CornerRadius::same(8))
+                                    .inner_margin(egui::Margin::same(10))
                                     .show(ui, |ui| {
                                         let cw = ui.available_width();
                                         let thumb_h = (cw * 9.0 / 16.0).min(150.0);
@@ -230,7 +225,7 @@ pub fn render(
                                                 );
                                                 ui.painter().rect_filled(
                                                     rect,
-                                                    egui::Rounding::same(4.0),
+                                                    egui::CornerRadius::same(4),
                                                     theme::bg_card_hover(),
                                                 );
                                                 if let Some(t) = label {
@@ -254,11 +249,23 @@ pub fn render(
                                                             egui::vec2(cw, thumb_h),
                                                         ))
                                                         .fit_to_exact_size(egui::vec2(cw, thumb_h))
-                                                        .rounding(egui::Rounding::same(4.0)),
+                                                        .corner_radius(egui::CornerRadius::same(4)),
                                                     );
                                                 } else {
                                                     placeholder(ui, None);
                                                 }
+                                            } else if let Some(track) = app.music.by_path(&entry.file_path).cloned() {
+                                                use crate::ui::widgets::{CoverRef, paint_cover};
+                                                // Capa quadrada centralizada, sobre o mesmo fundo
+                                                // das miniaturas de vídeo.
+                                                placeholder(ui, None);
+                                                let box_ = ui.min_rect();
+                                                let side = thumb_h;
+                                                let at = egui::Rect::from_center_size(
+                                                    egui::pos2(box_.center().x, box_.max.y - side / 2.0),
+                                                    egui::Vec2::splat(side),
+                                                );
+                                                paint_cover(ui, &mut app.music.covers, at, 4, &CoverRef::track(&track));
                                             } else {
                                                 let up = entry.format.to_uppercase();
                                                 placeholder(ui, Some(&up));
@@ -270,21 +277,21 @@ pub fn render(
                                                         .color(theme::text())
                                                         .size(12.0),
                                                 )
-                                                .truncate(true),
+                                                .truncate(),
                                             );
                                             ui.label(
                                                 egui::RichText::new(&entry.format)
                                                     .color(theme::text_muted())
-                                                    .size(11.0),
+                                                    .size(12.0),
                                             );
                                             ui.horizontal(|ui| {
                                                 ui.label(
                                                     egui::RichText::new(&entry.created_at)
                                                         .color(theme::text_faint())
-                                                        .size(10.0),
+                                                        .size(12.0),
                                                 );
                                                 let mut sel = app.selected.contains(&entry.id);
-                                                if ui.checkbox(&mut sel, "").changed() {
+                                                if theme::check(ui, &mut sel, "").changed() {
                                                     if sel {
                                                         app.selected.insert(entry.id);
                                                     } else {
@@ -298,17 +305,17 @@ pub fn render(
                                                 // ui.columns alarga o grid inteiro além da margem.
                                                 ui.spacing_mut().item_spacing.x = 4.0;
                                                 ui.spacing_mut().button_padding = egui::vec2(2.0, 4.0);
-                                                if icon_button(ui, "▶", tt("Abrir", "Open")) {
-                                                    open::that(&entry.file_path).ok();
+                                                if icon_button(ui, "\u{e3d0}", tt("Abrir", "Open")) {
+                                                    app.open_media(&entry.file_path);
                                                 }
-                                                if icon_button(ui, "📁", tt("Pasta", "Folder")) {
+                                                if icon_button(ui, "\u{e24a}", tt("Pasta", "Folder")) {
                                                     if let Some(p) =
                                                         std::path::Path::new(&entry.file_path).parent()
                                                     {
                                                         open::that(p).ok();
                                                     }
                                                 }
-                                                if icon_button(ui, "✕", tt("Excluir", "Delete")) {
+                                                if icon_button(ui, "\u{e4f6}", tt("Excluir", "Delete")) {
                                                     app.pending_delete = Some((
                                                         entry.id,
                                                         entry.title.clone(),
@@ -334,50 +341,50 @@ pub fn render(
                                                 {
                                                     app.db.toggle_favorite(entry.id);
                                                 }
-                                                ui.menu_button("⋮", |ui| {
+                                                ui.menu_button("\u{e208}", |ui| {
                                                     if let Some(mt) = redownload_as {
-                                                        if ui.button(tt("⟳  Baixar de novo", "⟳  Download again")).clicked() {
+                                                        if ui.button(tt("\u{e036}  Baixar de novo", "\u{e036}  Download again")).clicked() {
                                                             app.start_url_download(entry.url.clone(), mt);
-                                                            ui.close_menu();
+                                                            ui.close();
                                                         }
                                                     }
-                                                    if ui.button(tt("🛡  Verificar integridade", "🛡  Verify integrity")).clicked() {
+                                                    if ui.button(tt("\u{e40c}  Verificar integridade", "\u{e40c}  Verify integrity")).clicked() {
                                                         app.verify_file(entry.file_path.clone());
-                                                        ui.close_menu();
+                                                        ui.close();
                                                     }
                                                     if ui.button(tt("ℹ  Ver metadados", "ℹ  View metadata")).clicked() {
                                                         app.show_metadata(entry.file_path.clone());
-                                                        ui.close_menu();
+                                                        ui.close();
                                                     }
-                                                    if ui.button(tt("🔖  Categorias/tags", "🔖  Categories/tags")).clicked() {
+                                                    if ui.button(tt("\u{e0ea}  Categorias/tags", "\u{e0ea}  Categories/tags")).clicked() {
                                                         app.history_tag_edit = Some((entry.id, entry.tags.clone()));
-                                                        ui.close_menu();
+                                                        ui.close();
                                                     }
                                                     if is_video == false
                                                         && matches!(entry.format.as_str(), "mp3" | "m4a" | "flac" | "opus" | "ogg" | "wav" | "aac")
-                                                        && ui.button(tt("🏷  Editar tags", "🏷  Edit tags")).clicked()
+                                                        && ui.button(tt("\u{e478}  Editar tags", "\u{e478}  Edit tags")).clicked()
                                                     {
                                                         app.open_tag_editor(entry.file_path.clone());
-                                                        ui.close_menu();
+                                                        ui.close();
                                                     }
                                                     if !entry.url.is_empty()
-                                                        && ui.button(tt("🔳  QR do link", "🔳  Link QR")).clicked()
+                                                        && ui.button(tt("\u{e3e6}  QR do link", "\u{e3e6}  Link QR")).clicked()
                                                     {
                                                         if let Some(tex) = crate::app::make_qr_texture(ui.ctx(), &entry.url) {
                                                             app.qr_window = Some((entry.url.clone(), tex));
                                                         }
-                                                        ui.close_menu();
+                                                        ui.close();
                                                     }
-                                                    if ui.button(tt("📋  Copiar info", "📋  Copy info")).clicked() {
+                                                    if ui.button(tt("\u{e198}  Copiar info", "\u{e198}  Copy info")).clicked() {
                                                         let info = format!("{}\n{}", entry.title, entry.url);
                                                         theme::set_clipboard(info.trim());
-                                                        app.toast(tt("📋 Copiado", "📋 Copied"), false);
-                                                        ui.close_menu();
+                                                        app.toast(tt("\u{e198} Copiado", "\u{e198} Copied"), false);
+                                                        ui.close();
                                                     }
-                                                    if ui.button(tt("🔗  Copiar caminho", "🔗  Copy path")).clicked() {
+                                                    if ui.button(tt("\u{e2e2}  Copiar caminho", "\u{e2e2}  Copy path")).clicked() {
                                                         theme::set_clipboard(&entry.file_path);
-                                                        app.toast(tt("🔗 Caminho copiado", "🔗 Path copied"), false);
-                                                        ui.close_menu();
+                                                        app.toast(tt("\u{e2e2} Caminho copiado", "\u{e2e2} Path copied"), false);
+                                                        ui.close();
                                                     }
                                                 });
                                             });
@@ -406,7 +413,7 @@ pub fn render(
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.set_min_width(w);
-                            ui.label(egui::RichText::new(txt).color(theme::accent()).strong());
+                            ui.label(egui::RichText::new(txt).color(theme::accent_text()).family(theme::bold()));
                         },
                     );
                 };
@@ -422,9 +429,9 @@ pub fn render(
                         } else {
                             egui::Color32::TRANSPARENT
                         };
-                        egui::Frame::none()
+                        egui::Frame::NONE
                             .fill(stripe)
-                            .inner_margin(egui::Margin::symmetric(4.0, 2.0))
+                            .inner_margin(egui::Margin::symmetric(4, 2))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 ui.horizontal(|ui| {
@@ -435,7 +442,7 @@ pub fn render(
                                             ui.set_min_width(title_w);
                                             ui.set_max_width(title_w);
                                             let mut sel = app.selected.contains(&entry.id);
-                                            if ui.checkbox(&mut sel, "").changed() {
+                                            if theme::check(ui, &mut sel, "").changed() {
                                                 if sel {
                                                     app.selected.insert(entry.id);
                                                 } else {
@@ -461,16 +468,16 @@ pub fn render(
                                                 app.db.toggle_favorite(entry.id);
                                             }
                                             if is_recent(&entry.created_at) {
-                                                egui::Frame::none()
+                                                egui::Frame::NONE
                                                     .fill(theme::accent_soft())
-                                                    .rounding(egui::Rounding::same(4.0))
-                                                    .inner_margin(egui::Margin::symmetric(5.0, 1.0))
+                                                    .corner_radius(egui::CornerRadius::same(4))
+                                                    .inner_margin(egui::Margin::symmetric(5, 1))
                                                     .show(ui, |ui| {
                                                         ui.label(
                                                             egui::RichText::new(if pt { "novo" } else { "new" })
-                                                                .color(theme::accent())
-                                                                .size(9.0)
-                                                                .strong(),
+                                                                .color(theme::accent_text())
+                                                                .size(12.0)
+                                                                .family(theme::bold()),
                                                         );
                                                     });
                                             }
@@ -481,7 +488,7 @@ pub fn render(
                                             if is_video || is_image_format(&entry.format) {
                                                 app.request_thumb(&entry.file_path);
                                                 if let Some(tex) = app.thumb_textures.get(&entry.file_path) {
-                                                    let [w, h] = tex.size();
+                                                    let [w, h] = tex.resolution();
                                                     let tw = 56.0;
                                                     let th = (tw * h as f32 / w.max(1) as f32).min(40.0);
                                                     ui.add(egui::Image::from_texture((tex.id(), egui::vec2(tw, th))));
@@ -492,7 +499,7 @@ pub fn render(
                                                     );
                                                     ui.painter().rect_filled(
                                                         rect,
-                                                        egui::Rounding::same(4.0),
+                                                        egui::CornerRadius::same(4),
                                                         theme::bg_card_hover(),
                                                     );
                                                 }
@@ -502,7 +509,7 @@ pub fn render(
                                                 egui::Label::new(
                                                     egui::RichText::new(&entry.title).color(theme::text()),
                                                 )
-                                                .truncate(true),
+                                                .truncate(),
                                             )
                                             .on_hover_text(&entry.title);
                                         },
@@ -531,63 +538,63 @@ pub fn render(
                                                 entry.format.as_str(),
                                                 "mp3" | "m4a" | "flac" | "opus" | "ogg" | "wav" | "aac"
                                             );
-                                            ui.menu_button("⋮", |ui| {
+                                            ui.menu_button("\u{e208}", |ui| {
                                                 if let Some(mt) = redownload_as {
-                                                    if ui.button(tt("⟳  Baixar de novo", "⟳  Download again")).clicked() {
+                                                    if ui.button(tt("\u{e036}  Baixar de novo", "\u{e036}  Download again")).clicked() {
                                                         app.start_url_download(entry.url.clone(), mt);
-                                                        ui.close_menu();
+                                                        ui.close();
                                                     }
                                                 }
-                                                if ui.button(tt("🛡  Verificar integridade", "🛡  Verify integrity")).clicked() {
+                                                if ui.button(tt("\u{e40c}  Verificar integridade", "\u{e40c}  Verify integrity")).clicked() {
                                                     app.verify_file(entry.file_path.clone());
-                                                    ui.close_menu();
+                                                    ui.close();
                                                 }
                                                 if ui.button(tt("ℹ  Ver metadados", "ℹ  View metadata")).clicked() {
                                                     app.show_metadata(entry.file_path.clone());
-                                                    ui.close_menu();
+                                                    ui.close();
                                                 }
-                                                if ui.button(tt("🔖  Categorias/tags", "🔖  Categories/tags")).clicked() {
+                                                if ui.button(tt("\u{e0ea}  Categorias/tags", "\u{e0ea}  Categories/tags")).clicked() {
                                                     app.history_tag_edit = Some((entry.id, entry.tags.clone()));
-                                                    ui.close_menu();
+                                                    ui.close();
                                                 }
-                                                if is_audio && ui.button(tt("🏷  Editar tags", "🏷  Edit tags")).clicked() {
+                                                if is_audio && ui.button(tt("\u{e478}  Editar tags", "\u{e478}  Edit tags")).clicked() {
                                                     app.open_tag_editor(entry.file_path.clone());
-                                                    ui.close_menu();
+                                                    ui.close();
                                                 }
                                                 if !entry.url.is_empty()
-                                                    && ui.button(tt("🔳  QR do link", "🔳  Link QR")).clicked()
+                                                    && ui.button(tt("\u{e3e6}  QR do link", "\u{e3e6}  Link QR")).clicked()
                                                 {
                                                     if let Some(tex) = crate::app::make_qr_texture(ui.ctx(), &entry.url) {
                                                         app.qr_window = Some((entry.url.clone(), tex));
                                                     }
-                                                    ui.close_menu();
+                                                    ui.close();
                                                 }
-                                                if ui.button(tt("📋  Copiar info", "📋  Copy info")).clicked() {
+                                                if ui.button(tt("\u{e198}  Copiar info", "\u{e198}  Copy info")).clicked() {
                                                     let info = format!("{}\n{}", entry.title, entry.url);
                                                     theme::set_clipboard(info.trim());
-                                                    app.toast(tt("📋 Copiado", "📋 Copied"), false);
-                                                    ui.close_menu();
+                                                    app.toast(tt("\u{e198} Copiado", "\u{e198} Copied"), false);
+                                                    ui.close();
                                                 }
-                                                if ui.button(tt("🔗  Copiar caminho", "🔗  Copy path")).clicked() {
+                                                if ui.button(tt("\u{e2e2}  Copiar caminho", "\u{e2e2}  Copy path")).clicked() {
                                                     theme::set_clipboard(&entry.file_path);
-                                                    app.toast(tt("🔗 Caminho copiado", "🔗 Path copied"), false);
-                                                    ui.close_menu();
+                                                    app.toast(tt("\u{e2e2} Caminho copiado", "\u{e2e2} Path copied"), false);
+                                                    ui.close();
                                                 }
                                             });
-                                            if icon_button(ui, "✕", tt("Excluir", "Delete")) {
+                                            if icon_button(ui, "\u{e4f6}", tt("Excluir", "Delete")) {
                                                 app.pending_delete = Some((
                                                     entry.id,
                                                     entry.title.clone(),
                                                     entry.file_path.clone(),
                                                 ));
                                             }
-                                            if icon_button(ui, "📁", tt("Abrir pasta", "Open folder")) {
+                                            if icon_button(ui, "\u{e24a}", tt("Abrir pasta", "Open folder")) {
                                                 if let Some(parent) = std::path::Path::new(&entry.file_path).parent() {
                                                     open::that(parent).ok();
                                                 }
                                             }
-                                            if icon_button(ui, "▶", tt("Abrir arquivo", "Open file")) {
-                                                open::that(&entry.file_path).ok();
+                                            if icon_button(ui, "\u{e3d0}", tt("Abrir arquivo", "Open file")) {
+                                                app.open_media(&entry.file_path);
                                             }
                                         },
                                     );
@@ -604,7 +611,7 @@ pub fn render(
             egui::RichText::new(format!("{} ({})", s.trash, trash.len()))
                 .color(theme::text_muted()),
         )
-        .id_source(format!("trash_{}", media_type))
+        .id_salt(format!("trash_{}", media_type))
         .show(ui, |ui| {
             if ui.add(theme::ghost_button(s.trash_empty_btn)).clicked() {
                 app.db.empty_trash(media_type);
@@ -616,17 +623,17 @@ pub fn render(
                 } else {
                     egui::Color32::TRANSPARENT
                 };
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(stripe)
-                    .inner_margin(egui::Margin::symmetric(6.0, 3.0))
-                    .rounding(egui::Rounding::same(4.0))
+                    .inner_margin(egui::Margin::symmetric(6, 3))
+                    .corner_radius(egui::CornerRadius::same(4))
                     .show(ui, |ui| {
                         let w = ui.available_width();
                         ui.allocate_ui_with_layout(
                             egui::vec2(w, 26.0),
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
-                                if icon_button(ui, "⟲", s.trash_restore) {
+                                if icon_button(ui, "\u{e038}", s.trash_restore) {
                                     app.db.restore_history(entry.id);
                                 }
                                 ui.with_layout(
@@ -638,7 +645,7 @@ pub fn render(
                                                     .color(theme::text_faint())
                                                     .size(12.0),
                                             )
-                                            .truncate(true),
+                                            .truncate(),
                                         )
                                         .on_hover_text(&entry.title);
                                     },
@@ -654,7 +661,7 @@ pub fn render(
 fn is_image_format(format: &str) -> bool {
     matches!(
         format,
-        "jpg" | "jpeg" | "png" | "webp" | "bmp" | "tiff" | "tif" | "gif"
+        "jpg" | "jpeg" | "png" | "webp" | "bmp" | "tiff" | "tif" | "gif" | "avif" | "ico" | "heic"
     )
 }
 

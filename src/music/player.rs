@@ -1,0 +1,553 @@
+//! Saída de áudio. Quem decodifica é o ffmpeg que o app já instala, então tudo o
+//! que ele converte também toca aqui (opus, m4a, flac, wma…), sem um decodificador
+//! por formato.
+//!
+//! Uma thread própria cuida do dispositivo: o `MixerDeviceSink` não pode viajar
+//! entre threads em toda plataforma, e abrir o dispositivo chega a levar centenas
+//! de milissegundos, o que travaria a janela.
+
+use std::collections::VecDeque;
+use std::io::Read;
+use std::num::{NonZeroU16, NonZeroU32};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, channel, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rodio::{DeviceSinkBuilder, MixerDeviceSink, Source};
+
+const RATE: u32 = 48_000;
+const CHANNELS: u16 = 2;
+/// Quadros por bloco lido do ffmpeg (~43 ms) e blocos guardados (~1,4 s).
+const CHUNK_FRAMES: usize = 2048;
+const CHUNKS: usize = 32;
+/// Pausado por mais que isto, o dispositivo é solto: um fluxo de áudio aberto
+/// impede o Windows de suspender o computador.
+const RELEASE_AFTER: Duration = Duration::from_secs(20);
+
+enum Cmd {
+    Load { path: PathBuf, from_ms: u64 },
+    Play,
+    Pause,
+    Seek(u64),
+    Volume(f32),
+    Stop,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    /// A música chegou ao fim sozinha.
+    Ended,
+    Failed(String),
+}
+
+#[derive(Default)]
+struct Shared {
+    playing: AtomicBool,
+    /// Posição = `start_ms` + amostras já entregues ao dispositivo.
+    start_ms: AtomicU64,
+    samples: Mutex<Arc<AtomicU64>>,
+    events: Mutex<VecDeque<Event>>,
+}
+
+pub struct Player {
+    tx: Sender<Cmd>,
+    shared: Arc<Shared>,
+}
+
+impl Player {
+    /// `wake` é chamado quando há evento novo, para a interface acordar.
+    pub fn new(ffmpeg: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
+        let (tx, rx) = channel();
+        let shared = Arc::new(Shared::default());
+        let worker = Worker {
+            ffmpeg,
+            shared: shared.clone(),
+            wake: Box::new(wake),
+            out: None,
+            lost: Arc::default(),
+            current: None,
+            volume: 0.8,
+            idle_since: None,
+        };
+        std::thread::Builder::new()
+            .name("lumen-audio".into())
+            .spawn(move || worker.run(rx))
+            .expect("thread de áudio");
+        Player { tx, shared }
+    }
+
+    pub fn load(&self, path: &Path, from_ms: u64) {
+        self.shared.playing.store(true, Ordering::Relaxed);
+        self.set_clock(from_ms);
+        self.send(Cmd::Load { path: path.to_path_buf(), from_ms });
+    }
+
+    pub fn play(&self) {
+        self.shared.playing.store(true, Ordering::Relaxed);
+        self.send(Cmd::Play);
+    }
+
+    pub fn pause(&self) {
+        self.shared.playing.store(false, Ordering::Relaxed);
+        self.send(Cmd::Pause);
+    }
+
+    pub fn seek(&self, ms: u64) {
+        self.set_clock(ms);
+        self.send(Cmd::Seek(ms));
+    }
+
+    /// `v` de 0 a 1. A curva é quadrática: o ouvido percebe volume em escala
+    /// logarítmica, e a linear concentra toda a diferença no começo do controle.
+    pub fn set_volume(&self, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        self.send(Cmd::Volume(v * v));
+    }
+
+    pub fn stop(&self) {
+        self.shared.playing.store(false, Ordering::Relaxed);
+        self.set_clock(0);
+        self.send(Cmd::Stop);
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.shared.playing.load(Ordering::Relaxed)
+    }
+
+    pub fn position_ms(&self) -> u64 {
+        self.shared.position_ms()
+    }
+
+    pub fn next_event(&self) -> Option<Event> {
+        self.shared.events.lock().unwrap().pop_front()
+    }
+
+    /// Já mostra a posição nova, sem esperar a thread de áudio atender.
+    fn set_clock(&self, ms: u64) {
+        self.shared.restart_clock(ms);
+    }
+
+    fn send(&self, cmd: Cmd) {
+        self.tx.send(cmd).ok();
+    }
+}
+
+impl Shared {
+    fn position_ms(&self) -> u64 {
+        let n = self.samples.lock().unwrap().load(Ordering::Relaxed);
+        self.start_ms.load(Ordering::Relaxed) + n * 1000 / (RATE as u64 * CHANNELS as u64)
+    }
+
+    /// Contador novo a cada trecho: o antigo pode ainda receber amostras da fonte
+    /// que está sendo descartada.
+    fn restart_clock(&self, ms: u64) -> Arc<AtomicU64> {
+        let fresh = Arc::new(AtomicU64::new(0));
+        let mut slot = self.samples.lock().unwrap();
+        *slot = fresh.clone();
+        self.start_ms.store(ms, Ordering::Relaxed);
+        fresh
+    }
+}
+
+struct Output {
+    // A ordem importa: o player sai antes do dispositivo que ele alimenta.
+    player: Option<rodio::Player>,
+    device: MixerDeviceSink,
+}
+
+struct Current {
+    path: PathBuf,
+    done: Arc<AtomicBool>,
+    error: Arc<Mutex<Option<String>>>,
+}
+
+struct Worker {
+    ffmpeg: PathBuf,
+    shared: Arc<Shared>,
+    wake: Box<dyn Fn() + Send>,
+    out: Option<Output>,
+    lost: Arc<AtomicBool>,
+    current: Option<Current>,
+    volume: f32,
+    idle_since: Option<Instant>,
+}
+
+impl Worker {
+    fn run(mut self, rx: Receiver<Cmd>) {
+        loop {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(cmd) => {
+                    // Arrastar a barra manda uma enxurrada de Seek; só o último conta.
+                    let mut cmd = cmd;
+                    while let Cmd::Seek(_) = cmd {
+                        match rx.try_recv() {
+                            Ok(next @ Cmd::Seek(_)) => cmd = next,
+                            Ok(next) => {
+                                self.handle(cmd);
+                                cmd = next;
+                                break;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    self.handle(cmd);
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            self.tick();
+        }
+    }
+
+    fn handle(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::Load { path, from_ms } => self.start(path, from_ms),
+            Cmd::Seek(ms) => {
+                if let Some(path) = self.current.as_ref().map(|c| c.path.clone()) {
+                    if self.wants_play() {
+                        self.start(path, ms);
+                    } else {
+                        // Pausado: guarda a posição e decodifica só ao dar play.
+                        self.shared.restart_clock(ms);
+                        self.drop_source();
+                    }
+                }
+            }
+            Cmd::Play => match self.out.as_ref().and_then(|o| o.player.as_ref()) {
+                Some(p) => p.play(),
+                None => {
+                    if let Some(path) = self.current.as_ref().map(|c| c.path.clone()) {
+                        self.start(path, self.shared.position_ms());
+                    }
+                }
+            },
+            Cmd::Pause => {
+                if let Some(p) = self.out.as_ref().and_then(|o| o.player.as_ref()) {
+                    p.pause();
+                }
+            }
+            Cmd::Volume(v) => {
+                self.volume = v;
+                if let Some(p) = self.out.as_ref().and_then(|o| o.player.as_ref()) {
+                    p.set_volume(v);
+                }
+            }
+            Cmd::Stop => {
+                self.drop_source();
+                self.current = None;
+            }
+        }
+    }
+
+    fn wants_play(&self) -> bool {
+        self.shared.playing.load(Ordering::Relaxed)
+    }
+
+    fn drop_source(&mut self) {
+        if let Some(o) = self.out.as_mut() {
+            o.player = None;
+        }
+    }
+
+    fn start(&mut self, path: PathBuf, from_ms: u64) {
+        self.drop_source();
+        self.idle_since = None;
+        if !path.exists() {
+            self.current = None;
+            return self.fail("arquivo não encontrado".into());
+        }
+        if self.out.is_none() {
+            match open_device(self.lost.clone()) {
+                Ok(device) => self.out = Some(Output { player: None, device }),
+                Err(e) => return self.fail(format!("saída de áudio indisponível: {e}")),
+            }
+        }
+        let clock = self.shared.restart_clock(from_ms);
+        let source = match FfmpegSource::spawn(&self.ffmpeg, &path, from_ms, clock) {
+            Ok(s) => s,
+            Err(e) => return self.fail(format!("ffmpeg: {e}")),
+        };
+        self.current =
+            Some(Current { path, done: source.done.clone(), error: source.error.clone() });
+        let out = self.out.as_mut().expect("dispositivo aberto acima");
+        let player = rodio::Player::connect_new(out.device.mixer());
+        player.set_volume(self.volume);
+        player.append(source);
+        if !self.shared.playing.load(Ordering::Relaxed) {
+            player.pause();
+        }
+        out.player = Some(player);
+    }
+
+    fn fail(&mut self, msg: String) {
+        self.shared.playing.store(false, Ordering::Relaxed);
+        self.emit(Event::Failed(msg));
+    }
+
+    fn emit(&self, e: Event) {
+        self.shared.events.lock().unwrap().push_back(e);
+        (self.wake)();
+    }
+
+    fn tick(&mut self) {
+        // Fone desconectado, placa trocada: reabre no dispositivo padrão de agora
+        // e segue do mesmo ponto.
+        if self.lost.swap(false, Ordering::Relaxed) {
+            let at = self.shared.position_ms();
+            self.out = None;
+            if self.wants_play() {
+                if let Some(path) = self.current.as_ref().map(|c| c.path.clone()) {
+                    self.start(path, at);
+                }
+            }
+        }
+
+        let ended = self.current.as_ref().is_some_and(|c| c.done.load(Ordering::Acquire))
+            && self.out.as_ref().is_some_and(|o| o.player.is_some());
+        if ended {
+            let error = self.current.as_ref().and_then(|c| c.error.lock().unwrap().take());
+            self.drop_source();
+            match error {
+                Some(e) => self.fail(e),
+                None => self.emit(Event::Ended),
+            }
+        }
+
+        if self.wants_play() || self.out.is_none() {
+            self.idle_since = None;
+        } else if self.idle_since.get_or_insert_with(Instant::now).elapsed() > RELEASE_AFTER {
+            let at = self.shared.position_ms();
+            self.out = None;
+            self.shared.restart_clock(at);
+        }
+    }
+}
+
+fn open_device(lost: Arc<AtomicBool>) -> Result<MixerDeviceSink, String> {
+    let on_error = move |e: rodio::cpal::Error| {
+        crate::applog::error(&format!("áudio: {e}"));
+        lost.store(true, Ordering::Relaxed);
+    };
+    let mut device = DeviceSinkBuilder::from_default_device()
+        .map(|b| b.with_error_callback(on_error))
+        .and_then(|b| b.open_sink_or_fallback())
+        .map_err(|e| e.to_string())?;
+    device.log_on_drop(false);
+    Ok(device)
+}
+
+/// Fonte de áudio que lê o PCM do ffmpeg. `next()` roda na thread do dispositivo
+/// e por isso nunca espera: sem dados prontos, devolve silêncio.
+struct FfmpegSource {
+    rx: Receiver<Vec<f32>>,
+    buf: std::vec::IntoIter<f32>,
+    silence: usize,
+    clock: Arc<AtomicU64>,
+    done: Arc<AtomicBool>,
+    error: Arc<Mutex<Option<String>>>,
+}
+
+impl FfmpegSource {
+    fn spawn(
+        ffmpeg: &Path,
+        path: &Path,
+        from_ms: u64,
+        clock: Arc<AtomicU64>,
+    ) -> std::io::Result<Self> {
+        let mut cmd = Command::new(ffmpeg);
+        cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error"]);
+        if from_ms > 0 {
+            cmd.args(["-ss", &format!("{:.3}", from_ms as f64 / 1000.0)]);
+        }
+        cmd.arg("-i").arg(path).args(["-map", "0:a:0", "-f", "f32le", "-ac"]);
+        cmd.args([&CHANNELS.to_string(), "-ar", &RATE.to_string(), "-"]);
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let child = cmd.spawn()?;
+        let (tx, rx) = sync_channel(CHUNKS);
+        let error = Arc::new(Mutex::new(None));
+        let slot = error.clone();
+        std::thread::Builder::new().name("lumen-decode".into()).spawn(move || {
+            if let Some(e) = pump(child, tx) {
+                *slot.lock().unwrap() = Some(e);
+            }
+        })?;
+        Ok(FfmpegSource {
+            rx,
+            buf: Vec::new().into_iter(),
+            silence: 0,
+            clock,
+            done: Arc::default(),
+            error,
+        })
+    }
+}
+
+/// Lê o ffmpeg até o fim ou até a fonte ser descartada (pular faixa, seek).
+/// Devolve o erro só se nada tocou: um arquivo com o final danificado toca até
+/// onde der.
+fn pump(mut child: std::process::Child, tx: SyncSender<Vec<f32>>) -> Option<String> {
+    let mut out = child.stdout.take()?;
+    let mut raw = vec![0u8; CHUNK_FRAMES * CHANNELS as usize * 4];
+    let mut any = false;
+    let mut dropped = false;
+    loop {
+        let n = read_full(&mut out, &mut raw);
+        // Só quadros inteiros, senão os canais trocam de lado.
+        let n = n - n % (CHANNELS as usize * 4);
+        if n == 0 {
+            break;
+        }
+        any = true;
+        let chunk =
+            raw[..n].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        if tx.send(chunk).is_err() {
+            dropped = true;
+            break;
+        }
+    }
+    if dropped || any {
+        child.kill().ok();
+        child.wait().ok();
+        return None;
+    }
+    let mut err = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        e.read_to_string(&mut err).ok();
+    }
+    child.wait().ok();
+    let last = err.lines().last().unwrap_or("arquivo sem áudio").trim().to_string();
+    Some(last)
+}
+
+fn read_full(r: &mut impl Read, buf: &mut [u8]) -> usize {
+    let mut n = 0;
+    while n < buf.len() {
+        match r.read(&mut buf[n..]) {
+            Ok(0) | Err(_) => break,
+            Ok(k) => n += k,
+        }
+    }
+    n
+}
+
+impl Iterator for FfmpegSource {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if self.silence > 0 {
+            self.silence -= 1;
+            return Some(0.0);
+        }
+        if let Some(s) = self.buf.next() {
+            self.clock.fetch_add(1, Ordering::Relaxed);
+            return Some(s);
+        }
+        match self.rx.try_recv() {
+            Ok(chunk) => {
+                self.buf = chunk.into_iter();
+                self.next()
+            }
+            Err(TryRecvError::Empty) => {
+                // ~1,3 ms de silêncio, em quadros inteiros. Não conta no relógio.
+                self.silence = 64 * CHANNELS as usize - 1;
+                Some(0.0)
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.done.store(true, Ordering::Release);
+                None
+            }
+        }
+    }
+}
+
+impl Source for FfmpegSource {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> NonZeroU16 {
+        const { NonZeroU16::new(CHANNELS).unwrap() }
+    }
+    fn sample_rate(&self) -> NonZeroU32 {
+        const { NonZeroU32::new(RATE).unwrap() }
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(rx: Receiver<Vec<f32>>) -> FfmpegSource {
+        FfmpegSource {
+            rx,
+            buf: Vec::new().into_iter(),
+            silence: 0,
+            clock: Arc::default(),
+            done: Arc::default(),
+            error: Arc::default(),
+        }
+    }
+
+    #[test]
+    fn underrun_is_silence_and_does_not_move_the_clock() {
+        let (tx, rx) = sync_channel(4);
+        let mut s = source(rx);
+        for _ in 0..128 {
+            assert_eq!(s.next(), Some(0.0));
+        }
+        assert_eq!(s.clock.load(Ordering::Relaxed), 0);
+        tx.send(vec![0.5, -0.5]).unwrap();
+        assert_eq!((s.next(), s.next()), (Some(0.5), Some(-0.5)), "alinhado ao quadro");
+        assert_eq!(s.clock.load(Ordering::Relaxed), 2);
+        drop(tx);
+        assert_eq!(s.next(), None);
+        assert!(s.done.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn clock_adds_start_and_ignores_the_discarded_source() {
+        let shared = Shared::default();
+        let old = shared.restart_clock(0);
+        old.store(96_000, Ordering::Relaxed);
+        assert_eq!(shared.position_ms(), 1000);
+        shared.restart_clock(30_000);
+        old.fetch_add(96_000, Ordering::Relaxed);
+        assert_eq!(shared.position_ms(), 30_000);
+    }
+
+    /// Precisa do ffmpeg no PATH: `cargo test -- --ignored decodes`.
+    #[test]
+    #[ignore]
+    fn decodes_and_reports_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        let ok = Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=2"])
+            .arg(&wav)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let count = |path: &Path, from| {
+            let s = FfmpegSource::spawn(Path::new("ffmpeg"), path, from, Arc::default()).unwrap();
+            let total: usize = s.rx.iter().map(|c| c.len()).sum();
+            std::thread::sleep(Duration::from_millis(50));
+            (total as u32 / CHANNELS as u32, s.error.lock().unwrap().clone())
+        };
+        assert_eq!(count(&wav, 0), (2 * RATE, None));
+        assert_eq!(count(&wav, 1500), (RATE / 2, None));
+        let junk = dir.path().join("b.mp3");
+        std::fs::write(&junk, "isto não é áudio").unwrap();
+        let (n, err) = count(&junk, 0);
+        assert!(n == 0 && err.is_some());
+    }
+}

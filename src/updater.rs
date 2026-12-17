@@ -1,4 +1,4 @@
-//! Atualizador do próprio Lumen Stream via GitHub Releases.
+//! Atualizador do próprio Volumen via GitHub Releases.
 //!
 //! Fluxo: consulta o release mais recente do repositório oficial, compara com a
 //! versão compilada e, se houver uma mais nova, baixa o instalador (instalação
@@ -93,7 +93,11 @@ pub fn parse_release(json: &str) -> Result<ReleaseInfo, String> {
         version: tag.trim_start_matches('v').to_string(),
         notes: v["body"].as_str().unwrap_or("").trim().to_string(),
         page_url: v["html_url"].as_str().unwrap_or("").to_string(),
-        installer: find(&|n| n.starts_with("LumenStream-Setup-") && n.ends_with(".exe")),
+        // O mesmo instalador sai com os dois nomes: o antigo é o que as versões
+        // anteriores à troca de marca procuram.
+        installer: ["Volumen-Setup-", "LumenStream-Setup-"]
+            .iter()
+            .find_map(|p| find(&|n| n.starts_with(p) && n.ends_with(".exe"))),
         portable: find(&|n| n == PORTABLE_ASSET),
         checksums: find(&|n| n == CHECKSUMS_ASSET),
     })
@@ -147,7 +151,12 @@ fn client() -> Result<reqwest::Client, String> {
 }
 
 pub async fn fetch_latest() -> Result<ReleaseInfo, String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    // Só numa compilação de teste: aponta para um servidor local com um release falso.
+    // Na compilação normal a variável não existe e isto é sempre o GitHub.
+    let url = match option_env!("LUMEN_UPDATE_API") {
+        Some(test) => test.to_string(),
+        None => format!("https://api.github.com/repos/{REPO}/releases/latest"),
+    };
     let resp = client()?
         .get(url)
         .header("Accept", "application/vnd.github+json")
@@ -210,9 +219,7 @@ pub async fn download_verified(
     let dir = updates_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dest = dir.join(&asset.name);
-    let tmp = dest.with_extension("part");
-    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
+    crate::paths::write_atomic(&dest, &bytes).map_err(|e| e.to_string())?;
     Ok(dest)
 }
 
@@ -249,7 +256,7 @@ pub fn apply(file: &Path) -> Result<(), String> {
 
 /// Instalador Inno Setup em modo silencioso. `/RELAUNCH` é um parâmetro nosso
 /// (ver installer.iss) que reabre o app ao final — no modo silencioso a
-/// entrada padrão "Executar Lumen Stream" é pulada.
+/// entrada padrão "Executar Volumen" é pulada.
 fn run_installer(installer: &Path) -> Result<(), String> {
     std::process::Command::new(installer)
         .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH"])
@@ -339,6 +346,15 @@ mod tests {
         assert_eq!(r.installer.unwrap().name, "LumenStream-Setup-1.2.0.exe");
         assert_eq!(r.portable.unwrap().size, 50);
         assert_eq!(r.checksums.unwrap().url, "https://x/sums");
+    }
+
+    #[test]
+    fn prefers_the_installer_with_the_new_name() {
+        let json = RELEASE_JSON.replace(
+            r#""assets": ["#,
+            r#""assets": [{"name": "Volumen-Setup-1.2.0.exe", "browser_download_url": "https://x/novo.exe", "size": 100},"#,
+        );
+        assert_eq!(parse_release(&json).unwrap().installer.unwrap().name, "Volumen-Setup-1.2.0.exe");
     }
 
     #[test]
