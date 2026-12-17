@@ -316,7 +316,7 @@ pub(super) fn read_zip_entries(path: &Path, prefix: &str, suffix: &str) -> Resul
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
     let mut names: Vec<String> = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_string()))
+        .filter_map(|i| Some(archive.by_index(i).ok()?.name().ok()?.into_owned()))
         .filter(|n| n.starts_with(prefix) && n.ends_with(suffix))
         .collect();
     names.sort();
@@ -338,7 +338,7 @@ pub(super) fn read_zip_entries_by_suffix(path: &Path, suffixes: &[&str]) -> Resu
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
     let mut names: Vec<String> = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_string()))
+        .filter_map(|i| Some(archive.by_index(i).ok()?.name().ok()?.into_owned()))
         .filter(|n| suffixes.iter().any(|s| n.to_lowercase().ends_with(s)))
         .collect();
     names.sort();

@@ -1,0 +1,700 @@
+//! Música: o que era o Lumen Music, dentro do Volumen.
+//!
+//! `Music` junta as peças (biblioteca, fila, player, capas) e é a única coisa que
+//! as telas usam. Todo trabalho pesado roda em threads com conexão própria ao
+//! banco; a tela relê quando `library::epoch` muda.
+
+pub mod covers;
+pub mod import;
+pub mod legacy;
+pub mod library;
+pub mod media;
+pub mod player;
+pub mod playqueue;
+pub mod scan;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use covers::{Art, Covers};
+use library::{Library, Playlist, SavedPlayback, Track};
+use media::{Key, MediaKeys, NowPlaying};
+use player::{Event, Player};
+use playqueue::{PlayQueue, Repeat};
+use scan::LyricLine;
+
+const SAVE_EVERY: Duration = Duration::from_secs(10);
+/// Uma escuta conta depois de 30 s, ou na metade em músicas curtas.
+const COUNTS_AFTER_MS: u64 = 30_000;
+/// Erros seguidos antes de desistir: com o HD externo desligado, sem isto o app
+/// passaria a lista inteira num piscar.
+const MAX_FAILURES: u32 = 4;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ScanState {
+    #[default]
+    Idle,
+    Running {
+        done: usize,
+        total: usize,
+    },
+    Done(scan::ScanResult),
+}
+
+pub enum Notice {
+    Playback { title: String, error: String },
+    GaveUp,
+    Imported(legacy::Imported),
+    ImportFailed(String),
+}
+
+pub struct Music {
+    pub lib: Library,
+    db_path: PathBuf,
+    player: Option<Player>,
+    pub queue: PlayQueue,
+    pub covers: Covers,
+    media: Option<MediaKeys>,
+
+    pub tracks: Vec<Track>,
+    index: HashMap<i64, usize>,
+    pub playlists: Vec<Playlist>,
+    members: HashMap<i64, Vec<i64>>,
+    epoch: u64,
+
+    volume: f32,
+    muted: bool,
+    /// Sessão anterior restaurada, ainda sem som: só carrega ao dar play.
+    resume_at: Option<u64>,
+    counted: bool,
+    failures: u32,
+    saved_at: Instant,
+    pub sleep_at: Option<Instant>,
+
+    pub scan: Arc<Mutex<ScanState>>,
+    ingesting: Arc<AtomicBool>,
+    ingest_epoch: u64,
+    pub import: import::Shared,
+    lyrics: Option<(i64, Arc<Mutex<Option<Vec<LyricLine>>>>)>,
+    notices: Arc<Mutex<Vec<Notice>>>,
+}
+
+impl Music {
+    pub fn new(db_path: PathBuf, ctx: &egui::Context) -> Result<Self, String> {
+        let lib = Library::open(&db_path).map_err(|e| e.to_string())?;
+        let notices: Arc<Mutex<Vec<Notice>>> = Arc::default();
+        // Antes de qualquer outra coisa entrar na biblioteca: vazia, ela mantém os
+        // ids antigos e o celular pareado continua valendo.
+        if lib.meta(legacy::DONE_KEY).is_none() {
+            if let Some(old) = legacy::default_path() {
+                match legacy::import(&old, &lib) {
+                    Ok(n) => {
+                        crate::applog::info(&format!("Lumen Music importado: {n:?}"));
+                        if n.tracks + n.playlists > 0 {
+                            notices.lock().unwrap().push(Notice::Imported(n));
+                        }
+                        lib.set_meta(legacy::DONE_KEY, "1");
+                    }
+                    Err(e) => {
+                        crate::applog::error(&format!("importação do Lumen Music: {e}"));
+                        notices.lock().unwrap().push(Notice::ImportFailed(e));
+                    }
+                }
+            }
+        }
+
+        let saved = lib.load_playback();
+        let mut seed = [0u8; 8];
+        getrandom::fill(&mut seed).ok();
+        let mut queue = PlayQueue::new(u64::from_le_bytes(seed));
+        queue.shuffle = saved.shuffle;
+        queue.repeat = Repeat::from_u8(saved.repeat);
+        queue.restore(
+            saved.track,
+            saved.context,
+            saved.context_index,
+            &saved.context_name,
+            saved.user_queue,
+        );
+        let mut m = Music {
+            lib,
+            db_path,
+            player: None,
+            queue,
+            covers: Covers::new(ctx),
+            media: None,
+            tracks: Vec::new(),
+            index: HashMap::new(),
+            playlists: Vec::new(),
+            members: HashMap::new(),
+            epoch: 0,
+            volume: saved.volume.clamp(0.0, 1.0),
+            muted: saved.muted,
+            resume_at: saved.track.map(|_| saved.position_ms.max(0) as u64),
+            counted: true,
+            failures: 0,
+            saved_at: Instant::now(),
+            sleep_at: None,
+            scan: Arc::default(),
+            ingesting: Arc::default(),
+            ingest_epoch: u64::MAX,
+            import: Arc::default(),
+            lyrics: None,
+            notices,
+        };
+        m.reload();
+        Ok(m)
+    }
+
+    // ------------------------------------------------------------ consulta
+
+    pub fn track(&self, id: i64) -> Option<&Track> {
+        self.index.get(&id).map(|i| &self.tracks[*i])
+    }
+
+    pub fn by_path(&self, path: &str) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.path == path)
+    }
+
+    pub fn current(&self) -> Option<&Track> {
+        self.track(self.queue.current?)
+    }
+
+    pub fn playlist(&self, id: i64) -> Option<&Playlist> {
+        self.playlists.iter().find(|p| p.id == id)
+    }
+
+    pub fn playlist_ids(&self, id: i64) -> &[i64] {
+        self.members.get(&id).map_or(&[], |v| v)
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.player.as_ref().is_some_and(|p| p.is_playing())
+    }
+
+    pub fn volume(&self) -> f32 {
+        self.volume
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    pub fn position_ms(&self) -> u64 {
+        let pos = match (self.resume_at, &self.player) {
+            (Some(ms), _) => ms,
+            (None, Some(p)) => p.position_ms(),
+            _ => 0,
+        };
+        // A duração da tag pode errar por alguns milissegundos para menos.
+        match self.duration_ms() {
+            0 => pos,
+            d => pos.min(d),
+        }
+    }
+
+    pub fn duration_ms(&self) -> u64 {
+        self.current().map_or(0, |t| t.duration_ms.max(0) as u64)
+    }
+
+    pub fn can_play(&self) -> bool {
+        self.player.is_some()
+    }
+
+    /// Letra da música atual: `None` enquanto lê, lista vazia se não há.
+    pub fn lyrics(&mut self) -> Option<Vec<LyricLine>> {
+        let t = self.current()?;
+        let (id, path) = (t.id, t.path.clone());
+        if self.lyrics.as_ref().is_none_or(|(have, _)| *have != id) {
+            let slot: Arc<Mutex<Option<Vec<LyricLine>>>> = Arc::default();
+            let out = slot.clone();
+            std::thread::spawn(move || {
+                let lines = scan::read_lyrics(Path::new(&path)).map(|s| scan::parse_lyrics(&s));
+                *out.lock().unwrap() = Some(lines.unwrap_or_default());
+            });
+            self.lyrics = Some((id, slot));
+        }
+        self.lyrics.as_ref()?.1.lock().unwrap().clone()
+    }
+
+    pub fn take_notices(&self) -> Vec<Notice> {
+        std::mem::take(&mut *self.notices.lock().unwrap())
+    }
+
+    // ---------------------------------------------------------- reprodução
+
+    /// Toca `track` e continua pela lista de onde ela saiu. Clicar na que já está
+    /// tocando alterna pausa.
+    pub fn play(&mut self, track: i64, context: Vec<i64>, name: &str) {
+        if self.queue.current == Some(track) {
+            let at = self.queue.context == context;
+            if !at {
+                self.queue.play(track, context, name);
+            }
+            return self.toggle();
+        }
+        self.queue.play(track, context, name);
+        self.failures = 0;
+        self.load_current(0);
+    }
+
+    pub fn play_all(&mut self, context: Vec<i64>, name: &str) {
+        if self.queue.play_all(context, name).is_some() {
+            self.failures = 0;
+            self.load_current(0);
+        }
+    }
+
+    pub fn shuffle_all(&mut self, context: Vec<i64>, name: &str) {
+        self.queue.shuffle = true;
+        self.play_all(context, name);
+    }
+
+    pub fn toggle(&mut self) {
+        if self.is_playing() { self.pause() } else { self.resume() }
+    }
+
+    pub fn resume(&mut self) {
+        if self.queue.current.is_none() {
+            let all: Vec<i64> = self.tracks.iter().filter(|t| !t.missing).map(|t| t.id).collect();
+            return self.play_all(all, "");
+        }
+        match (self.resume_at.take(), &self.player) {
+            (Some(ms), _) => self.load_current(ms),
+            (None, Some(p)) => {
+                p.play();
+                self.publish_state();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn pause(&mut self) {
+        if let Some(p) = &self.player {
+            p.pause();
+        }
+        self.publish_state();
+        self.save();
+    }
+
+    pub fn next(&mut self) {
+        if self.queue.next(false).is_some() {
+            self.load_current(0);
+        }
+    }
+
+    pub fn prev(&mut self) {
+        // Passados 3 s, "anterior" volta ao começo da própria música.
+        if self.position_ms() > 3000 || self.queue.prev().is_none() {
+            self.seek(0);
+        } else {
+            self.load_current(0);
+        }
+    }
+
+    pub fn seek(&mut self, ms: u64) {
+        if self.resume_at.is_some() {
+            self.resume_at = Some(ms);
+        } else if let Some(p) = &self.player {
+            p.seek(ms);
+        }
+        self.publish_state();
+    }
+
+    pub fn jump_upcoming(&mut self, n: usize) {
+        if self.queue.jump_upcoming(n).is_some() {
+            self.load_current(0);
+        }
+    }
+
+    pub fn jump_user(&mut self, n: usize) {
+        if n < self.queue.user.len() {
+            let t = self.queue.user.remove(n);
+            self.queue.current = Some(t);
+            self.load_current(0);
+        }
+    }
+
+    pub fn enqueue(&mut self, ids: &[i64], next: bool) {
+        if next { self.queue.enqueue_next(ids) } else { self.queue.enqueue(ids) }
+        if self.queue.current.is_none() {
+            self.next();
+        }
+    }
+
+    pub fn set_volume(&mut self, v: f32) {
+        self.volume = v.clamp(0.0, 1.0);
+        self.muted = false;
+        self.apply_volume();
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.muted = !self.muted;
+        self.apply_volume();
+    }
+
+    fn apply_volume(&self) {
+        if let Some(p) = &self.player {
+            p.set_volume(if self.muted { 0.0 } else { self.volume });
+        }
+    }
+
+    pub fn toggle_like(&mut self, id: i64) {
+        if let Some(t) = self.track(id) {
+            self.lib.set_liked(id, !t.liked);
+        }
+    }
+
+    fn load_current(&mut self, from_ms: u64) {
+        let Some(t) = self.current().cloned() else { return };
+        let Some(p) = &self.player else {
+            self.resume_at = Some(from_ms);
+            return;
+        };
+        self.resume_at = None;
+        self.counted = from_ms > COUNTS_AFTER_MS;
+        p.load(Path::new(&t.path), from_ms);
+        if let Some(m) = &self.media {
+            m.set_track(now_playing(&t));
+        }
+        self.publish_state();
+        self.save();
+    }
+
+    /// Solta o arquivo enquanto `work` o reescreve. Gravar uma capa empurra o áudio
+    /// para a frente, e quem estivesse lendo tocaria lixo. Depois segue de onde estava.
+    pub fn with_file_free<R>(&mut self, path: &str, work: impl FnOnce() -> R) -> R {
+        let loaded = self.resume_at.is_none() && self.current().is_some_and(|t| t.path == path);
+        let (at, playing) = (self.position_ms(), self.is_playing());
+        if loaded {
+            if let Some(p) = &self.player {
+                p.stop();
+            }
+        }
+        let out = work();
+        if loaded {
+            if playing {
+                let counted = self.counted;
+                self.load_current(at);
+                self.counted |= counted;
+            } else {
+                self.resume_at = Some(at);
+            }
+        }
+        out
+    }
+
+    fn publish_state(&self) {
+        if let Some(m) = &self.media {
+            m.set_state(self.is_playing(), self.position_ms());
+        }
+    }
+
+    // ------------------------------------------------------------- por quadro
+
+    /// Mantém tudo andando. Roda em `App::logic`, que continua sendo chamado com a
+    /// janela minimizada; em `ui` a música pararia no fim da faixa.
+    pub fn tick(&mut self, ctx: &egui::Context, ffmpeg: Option<&Path>, auto_library: bool) {
+        if self.player.is_none() {
+            if let Some(ffmpeg) = ffmpeg {
+                let wake = ctx.clone();
+                self.player =
+                    Some(Player::new(ffmpeg.to_path_buf(), move || wake.request_repaint()));
+                self.apply_volume();
+            }
+        }
+        self.covers.tick(ctx);
+        if self.epoch != library::epoch() {
+            self.reload();
+        }
+        self.ingest_if_needed(auto_library, ctx);
+
+        while let Some(e) = self.player.as_ref().and_then(|p| p.next_event()) {
+            match e {
+                Event::Ended => {
+                    self.failures = 0;
+                    self.count_play();
+                    self.advance();
+                }
+                Event::Failed(error) => self.on_failure(error),
+            }
+        }
+        while let Some(k) = self.media.as_ref().and_then(|m| m.next_key()) {
+            self.on_key(k);
+        }
+        if self.sleep_at.is_some_and(|t| Instant::now() >= t) {
+            self.sleep_at = None;
+            self.pause();
+        }
+        if self.is_playing() {
+            let d = self.duration_ms();
+            let enough = if d > 0 { COUNTS_AFTER_MS.min(d / 2) } else { COUNTS_AFTER_MS };
+            if self.position_ms() >= enough {
+                self.count_play();
+            }
+            if self.saved_at.elapsed() > SAVE_EVERY {
+                self.save();
+            }
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+
+    /// Liga as teclas de mídia. Precisa da janela pronta, por isso fica fora do `new`.
+    pub fn attach_media(&mut self, window: &impl raw_window_handle::HasWindowHandle, ctx: &egui::Context) {
+        if self.media.is_none() {
+            self.media = Some(MediaKeys::new(window, ctx));
+        }
+    }
+
+    fn advance(&mut self) {
+        if self.queue.next(true).is_some() {
+            return self.load_current(0);
+        }
+        // Fim da lista: fica parada no começo da última, pronta para tocar de novo.
+        if let Some(p) = &self.player {
+            p.stop();
+        }
+        self.resume_at = Some(0);
+        if let Some(m) = &self.media {
+            m.clear();
+        }
+        self.save();
+    }
+
+    fn on_failure(&mut self, error: String) {
+        let Some(t) = self.current().cloned() else { return };
+        crate::applog::error(&format!("não tocou {}: {error}", t.path));
+        let missing = !Path::new(&t.path).exists();
+        if missing {
+            self.lib.set_missing(t.id, true);
+        }
+        self.failures += 1;
+        let give_up = self.failures >= MAX_FAILURES;
+        self.notices.lock().unwrap().push(if give_up {
+            Notice::GaveUp
+        } else {
+            Notice::Playback { title: t.title, error }
+        });
+        // Sem dispositivo de som, pular a faixa não adianta: a próxima falha igual.
+        let no_device = !missing && self.failures == 1 && self.queue.repeat == Repeat::One;
+        if !give_up && !no_device && self.queue.next(false).is_some() {
+            self.load_current(0);
+        } else {
+            self.resume_at = Some(0);
+            self.publish_state();
+        }
+    }
+
+    fn on_key(&mut self, k: Key) {
+        match k {
+            Key::Play if !self.is_playing() => self.resume(),
+            Key::Pause | Key::Stop if self.is_playing() => self.pause(),
+            Key::Play | Key::Pause | Key::Stop => {}
+            Key::Toggle => self.toggle(),
+            Key::Next => self.next(),
+            Key::Previous => self.prev(),
+            Key::SeekTo(ms) => self.seek(ms),
+            Key::SeekBy(ms) => self.seek(self.position_ms().saturating_add_signed(ms)),
+        }
+    }
+
+    fn count_play(&mut self) {
+        if !std::mem::replace(&mut self.counted, true) {
+            if let Some(id) = self.queue.current {
+                self.lib.mark_played(id);
+            }
+        }
+    }
+
+    fn reload(&mut self) {
+        self.epoch = library::epoch();
+        self.tracks = self.lib.tracks();
+        self.index = self.tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+        self.playlists = self.lib.playlists();
+        self.members = self.lib.memberships();
+        let index = &self.index;
+        self.queue.retain(|id| index.contains_key(&id));
+        if self.queue.current.is_some_and(|id| !self.index.contains_key(&id)) {
+            if let Some(p) = &self.player {
+                p.stop();
+            }
+            self.queue.current = None;
+            self.resume_at = None;
+        }
+    }
+
+    pub fn save(&mut self) {
+        self.saved_at = Instant::now();
+        self.lib.save_playback(&SavedPlayback {
+            track: self.queue.current,
+            position_ms: self.position_ms() as i64,
+            volume: self.volume,
+            muted: self.muted,
+            shuffle: self.queue.shuffle,
+            repeat: self.queue.repeat.as_u8(),
+            context: self.queue.context.clone(),
+            context_index: self.queue.context_index(),
+            context_name: self.queue.context_name.clone(),
+            user_queue: self.queue.user.clone(),
+        });
+    }
+
+    // ------------------------------------------------------- segundo plano
+
+    pub fn start_scan(&self, roots: Vec<PathBuf>, ctx: &egui::Context) {
+        {
+            let mut s = self.scan.lock().unwrap();
+            if matches!(*s, ScanState::Running { .. }) {
+                return;
+            }
+            *s = ScanState::Running { done: 0, total: 0 };
+        }
+        let (state, db, ctx) = (self.scan.clone(), self.db_path.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = match Library::open(&db) {
+                Ok(lib) => scan::scan(&lib, &roots, |done, total| {
+                    *state.lock().unwrap() = ScanState::Running { done, total };
+                    if done % 10 == 0 {
+                        ctx.request_repaint();
+                    }
+                }),
+                Err(_) => Default::default(),
+            };
+            *state.lock().unwrap() = ScanState::Done(result);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Inclui arquivos avulsos (arrastados para a janela), na playlist se houver.
+    pub fn add_files(&self, files: Vec<PathBuf>, playlist: Option<i64>, ctx: &egui::Context) {
+        let (db, ctx) = (self.db_path.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let Ok(lib) = Library::open(&db) else { return };
+            let files = files.iter().flat_map(|f| {
+                if f.is_dir() { scan::find_audio(f) } else { vec![f.clone()] }
+            });
+            let ids: Vec<i64> = files
+                .filter(|f| scan::is_audio(f))
+                .filter_map(|f| lib.add_track(&scan::read(&f)).ok())
+                .map(|(id, _)| id)
+                .collect();
+            if let Some(p) = playlist {
+                lib.add_to_playlist(p, &ids);
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Traz para a biblioteca os downloads de música que terminaram.
+    fn ingest_if_needed(&mut self, auto: bool, ctx: &egui::Context) {
+        let epoch = crate::db::database::history_epoch();
+        if epoch == self.ingest_epoch || self.ingesting.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.ingest_epoch = epoch;
+        let (busy, db, ctx) = (self.ingesting.clone(), self.db_path.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            if let Ok(lib) = Library::open(&db) {
+                if let Err(e) = ingest(&lib, auto) {
+                    crate::applog::error(&format!("downloads → biblioteca: {e}"));
+                }
+            }
+            busy.store(false, Ordering::Release);
+            ctx.request_repaint();
+        });
+    }
+}
+
+const INGESTED_KEY: &str = "ingested_history";
+
+/// Percorre o histórico de música a partir do último item já visto. Com `auto`
+/// desligado só entram os que uma importação de playlist está esperando.
+fn ingest(lib: &Library, auto: bool) -> rusqlite::Result<()> {
+    let from: i64 = lib.meta(INGESTED_KEY).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let rows: Vec<(i64, String, String, bool)> = lib
+        .conn
+        .prepare(
+            "SELECT id, url, file_path, favorite FROM history \
+             WHERE id > ?1 AND media_type = 'music' AND deleted = 0 ORDER BY id",
+        )?
+        .query_map([from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0)))?
+        .collect::<Result<_, _>>()?;
+    for (id, url, path, favorite) in rows {
+        let file = Path::new(&path);
+        if (auto || lib.is_wanted(&url)) && scan::is_audio(file) && file.is_file() {
+            let mut t = scan::read(file);
+            t.liked = favorite;
+            let (track, _) = lib.add_track(&t)?;
+            lib.fulfil(&url, track);
+        }
+        lib.set_meta(INGESTED_KEY, &id.to_string());
+    }
+    Ok(())
+}
+
+fn now_playing(t: &Track) -> NowPlaying {
+    NowPlaying {
+        title: t.title.clone(),
+        artist: t.artist.clone(),
+        album: t.album.clone(),
+        path: t.path.clone(),
+        duration_ms: t.duration_ms.max(0) as u64,
+    }
+}
+
+pub fn art(t: &Track) -> Art {
+    Art::Track(t.path.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::database::Database;
+
+    fn setup() -> (tempfile::TempDir, PathBuf, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("lumen.db");
+        let db = Database::open(&db_path);
+        (dir, db_path, db)
+    }
+
+    fn download(db: &Database, dir: &Path, kind: &str, name: &str) {
+        let file = dir.join(name);
+        std::fs::write(&file, "x").unwrap();
+        db.add_history(name, name, kind, "mp3", "best", "", &file.to_string_lossy(), None);
+    }
+
+    #[test]
+    fn finished_downloads_enter_the_library_once() {
+        let (dir, db_path, db) = setup();
+        download(&db, dir.path(), "music", "Banda - Um.mp3");
+        download(&db, dir.path(), "video", "clipe.mp4");
+        let lib = Library::open(&db_path).unwrap();
+        ingest(&lib, true).unwrap();
+        assert_eq!(lib.tracks().len(), 1);
+        // Tirou da biblioteca: não volta sozinha no próximo download.
+        lib.remove_track(lib.tracks()[0].id);
+        download(&db, dir.path(), "music", "Banda - Dois.mp3");
+        ingest(&lib, true).unwrap();
+        let titles: Vec<String> = lib.tracks().into_iter().map(|t| t.title).collect();
+        assert_eq!(titles, ["Dois"]);
+    }
+
+    #[test]
+    fn with_auto_off_only_imported_playlists_are_ingested() {
+        let (dir, db_path, db) = setup();
+        let lib = Library::open(&db_path).unwrap();
+        let p = lib.create_playlist("Importada").unwrap();
+        lib.want("quero.mp3", p, 1024, "Título certo", "Artista");
+        download(&db, dir.path(), "music", "avulsa.mp3");
+        download(&db, dir.path(), "music", "quero.mp3");
+        ingest(&lib, false).unwrap();
+        let tracks = lib.tracks();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!((tracks[0].title.as_str(), tracks[0].artist.as_str()), ("Título certo", "Artista"));
+        assert_eq!(lib.playlist_tracks(p), [tracks[0].id]);
+    }
+}

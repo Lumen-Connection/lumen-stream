@@ -4,6 +4,7 @@ use crate::ui::theme;
 
 pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let s = crate::ui::i18n::s(app.config.lang);
+    let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
 
     theme::page_header(ui, s.queue_title, s.queue_subtitle);
     ui.add_space(20.0);
@@ -12,8 +13,8 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(s.queue_input_label)
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(8.0);
         ui.add(
@@ -44,14 +45,14 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             crate::download::engine::video_profiles()
                 .iter()
                 .map(|profile| (profile.extension, profile.label))
+                .chain([("gif", "GIF")])
                 .collect()
         };
         ui.horizontal(|ui| {
-            ui.label("Formato:");
+            ui.label(if pt { "Formato:" } else { "Format:" });
             for (format, label) in formats {
                 let selected = app.batch_format == format;
-                let fill = if selected { theme::accent() } else { theme::bg_card() };
-                if ui.add(egui::Button::new(label).fill(fill)).clicked() {
+                if ui.add(theme::choice(label, selected)).clicked() {
                     app.batch_format = format.to_string();
                 }
             }
@@ -62,8 +63,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             ui.label(s.settings_quality);
             for q in ["best", "high", "medium"] {
                 let selected = app.batch_quality == q;
-                let fill = if selected { theme::accent() } else { theme::bg_card() };
-                if ui.add(egui::Button::new(q).fill(fill)).clicked() {
+                if ui.add(theme::choice(crate::ui::i18n::quality(pt, q), selected)).clicked() {
                     app.batch_quality = q.to_string();
                 }
             }
@@ -294,7 +294,7 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
         egui::RichText::new(s.queue_items)
             .color(theme::text())
             .size(18.0)
-            .strong(),
+            .family(theme::bold()),
     );
     ui.add_space(10.0);
 
@@ -389,7 +389,7 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                                                     eta_txt
                                                 ))
                                                 .color(theme::text_muted())
-                                                .size(11.0),
+                                                .size(12.0),
                                             );
                                         }
                                     }
@@ -399,14 +399,14 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                                 ui.label(
                                     egui::RichText::new(truncate(e, 70))
                                         .color(theme::danger())
-                                        .size(11.0),
+                                        .size(12.0),
                                 );
                             }
                             _ => {
                                 ui.label(
                                     egui::RichText::new(format.as_str())
                                         .color(theme::text_faint())
-                                        .size(11.0),
+                                        .size(12.0),
                                 );
                             }
                         }
@@ -420,7 +420,7 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        egui::RichText::new("✕").color(theme::text()),
+                                        egui::RichText::new("\u{e4f6}").color(theme::text()),
                                     )
                                     .fill(theme::bg_card())
                                     .min_size(egui::vec2(30.0, 26.0)),
@@ -430,11 +430,11 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                                 cancel_id = Some(*id);
                             }
                             if matches!(status, JobStatus::Running) {
-                                if icon_btn(ui, "⏸") {
+                                if icon_btn(ui, "\u{e39e}") {
                                     pause_id = Some(*id);
                                 }
                             } else if matches!(status, JobStatus::Paused) {
-                                if icon_btn(ui, "▶") {
+                                if icon_btn(ui, "\u{e3d0}") {
                                     resume_id = Some(*id);
                                 }
                             }
@@ -442,7 +442,7 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            egui::RichText::new("⚡").color(theme::accent()),
+                                            egui::RichText::new("\u{e2de}").color(theme::accent_text()),
                                         )
                                         .fill(theme::bg_card())
                                         .min_size(egui::vec2(26.0, 26.0)),
@@ -459,7 +459,7 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            egui::RichText::new("▼").color(theme::text()),
+                                            egui::RichText::new("\u{e136}").color(theme::text()),
                                         )
                                         .fill(theme::bg_card())
                                         .min_size(egui::vec2(26.0, 26.0)),
@@ -471,7 +471,7 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            egui::RichText::new("▲").color(theme::text()),
+                                            egui::RichText::new("\u{e13c}").color(theme::text()),
                                         )
                                         .fill(theme::bg_card())
                                         .min_size(egui::vec2(26.0, 26.0)),
@@ -485,7 +485,7 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        egui::RichText::new("📁").color(theme::text()),
+                                        egui::RichText::new("\u{e24a}").color(theme::text()),
                                     )
                                     .fill(theme::bg_card())
                                     .min_size(egui::vec2(30.0, 26.0)),
@@ -548,8 +548,7 @@ fn status_label(status: &JobStatus, s: &crate::ui::i18n::Strings) -> (&'static s
 }
 
 fn type_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
-    let fill = if selected { theme::accent() } else { theme::bg_card() };
-    ui.add(egui::Button::new(label).fill(fill)).clicked()
+    ui.add(theme::choice(label, selected)).clicked()
 }
 
 fn truncate(text: &str, max: usize) -> String {

@@ -3,11 +3,14 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::ui::i18n::Lang;
+use crate::ui::palettes::{self, Colors, CustomTheme, Seed};
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Theme {
     Dark,
     Light,
+    /// Acompanha o modo claro/escuro do sistema.
+    System,
 }
 
 impl Default for Theme {
@@ -53,6 +56,9 @@ pub struct Config {
     pub win_w: f32,
     #[serde(default = "default_win_h")]
     pub win_h: f32,
+    /// `win_w`/`win_h` guardam o tamanho de antes de maximizar.
+    #[serde(default)]
+    pub maximized: bool,
     #[serde(default)]
     pub rate_limit: String,
     #[serde(default = "default_fragments")]
@@ -107,6 +113,37 @@ pub struct Config {
     pub watermark_opacity: f32,
     #[serde(default)]
     pub convert_engine: ConvertEngine,
+    /// Tema usado em cada modo: id embutido ou de `custom_themes`.
+    #[serde(default = "default_palette_dark")]
+    pub palette_dark: String,
+    #[serde(default = "default_palette_light")]
+    pub palette_light: String,
+    /// Cor de destaque escolhida (`#rrggbb`); vazio = a do tema.
+    #[serde(default)]
+    pub accent: String,
+    /// O destaque acompanha a capa da música tocando.
+    #[serde(default)]
+    pub accent_from_cover: bool,
+    /// Capa borrada da música por trás do app.
+    #[serde(default = "default_true")]
+    pub art_background: bool,
+    /// Capa em disco de vinil na tela cheia do player.
+    #[serde(default)]
+    pub vinyl: bool,
+    #[serde(default)]
+    pub custom_themes: Vec<CustomTheme>,
+    /// Pastas varridas para a biblioteca de música.
+    #[serde(default)]
+    pub music_folders: Vec<PathBuf>,
+    /// Downloads de música entram sozinhos na biblioteca.
+    #[serde(default = "default_true")]
+    pub auto_library: bool,
+    /// Sincronização com o celular pela rede local. Desligada por padrão: ligar
+    /// abre portas na rede.
+    #[serde(default)]
+    pub sync_enabled: bool,
+    #[serde(default)]
+    pub queue_panel: bool,
     /// Procurar nova versão do app (GitHub Releases) ao abrir, 1×/dia.
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
@@ -117,6 +154,12 @@ pub struct Config {
     pub skipped_version: String,
 }
 
+fn default_palette_dark() -> String {
+    palettes::DEFAULT_DARK.to_string()
+}
+fn default_palette_light() -> String {
+    palettes::DEFAULT_LIGHT.to_string()
+}
 fn default_template() -> String {
     "%(title)s".to_string()
 }
@@ -249,15 +292,20 @@ fn default_win_h() -> f32 {
     640.0
 }
 
+/// Quem já tem a pasta do nome antigo continua nela.
+fn default_downloads(base: &std::path::Path) -> PathBuf {
+    let old = base.join("LumenStream");
+    if old.is_dir() { old } else { base.join(brand!()) }
+}
+
 fn default_sub_langs() -> String {
     "pt,en".to_string()
 }
 
 impl Default for Config {
     fn default() -> Self {
-        let downloads_dir = dirs::download_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("LumenStream");
+        let downloads_dir =
+            default_downloads(&dirs::download_dir().unwrap_or_else(|| PathBuf::from(".")));
 
         Config {
             default_download_dir: downloads_dir,
@@ -299,7 +347,19 @@ impl Default for Config {
             watermark_opacity: default_wm_opacity(),
             win_w: default_win_w(),
             win_h: default_win_h(),
+            maximized: false,
             convert_engine: ConvertEngine::default(),
+            palette_dark: default_palette_dark(),
+            palette_light: default_palette_light(),
+            accent: String::new(),
+            accent_from_cover: false,
+            art_background: true,
+            vinyl: false,
+            custom_themes: Vec::new(),
+            music_folders: Vec::new(),
+            auto_library: true,
+            sync_enabled: false,
+            queue_panel: false,
             auto_check_updates: true,
             last_app_update_check: 0,
             skipped_version: String::new(),
@@ -308,6 +368,44 @@ impl Default for Config {
 }
 
 impl Config {
+    /// O app está em modo escuro? `system_dark` só conta no modo Sistema.
+    pub fn is_dark(&self, system_dark: bool) -> bool {
+        match self.theme {
+            Theme::Dark => true,
+            Theme::Light => false,
+            Theme::System => system_dark,
+        }
+    }
+
+    /// Semente do tema `id`, embutido ou criado pelo usuário.
+    pub fn theme_seed(&self, id: &str) -> Option<Seed> {
+        palettes::by_id(id)
+            .map(|p| p.seed)
+            .or_else(|| self.custom_themes.iter().find(|t| t.id == id).map(|t| t.seed))
+    }
+
+    /// Id do tema em uso. Um id desconhecido (tema apagado, config de outra
+    /// versão) cai no tema padrão do modo, nunca num app sem cor.
+    pub fn active_palette(&self, system_dark: bool) -> &str {
+        let (id, fallback) = if self.is_dark(system_dark) {
+            (self.palette_dark.as_str(), palettes::DEFAULT_DARK)
+        } else {
+            (self.palette_light.as_str(), palettes::DEFAULT_LIGHT)
+        };
+        if self.theme_seed(id).is_some() { id } else { fallback }
+    }
+
+    /// Cores finais, já com o destaque escolhido ou o da capa tocando.
+    pub fn colors(&self, system_dark: bool, cover: Option<egui::Color32>) -> Colors {
+        let seed = self
+            .theme_seed(self.active_palette(system_dark))
+            .expect("tema padrão embutido");
+        let accent = cover
+            .filter(|_| self.accent_from_cover)
+            .or_else(|| palettes::from_hex(&self.accent));
+        Colors::from_seed(&seed, accent, self.high_contrast)
+    }
+
     fn data_dir() -> PathBuf {
         crate::paths::data_dir()
     }
@@ -410,10 +508,14 @@ mod tests {
         assert!(c.theme == Theme::Dark);
         assert_eq!(c.convert_engine, ConvertEngine::Auto);
         assert_eq!(c.home_cards, vec!["music", "video", "transcribe", "converter"]);
-        assert_eq!(
-            c.default_download_dir.file_name().and_then(|n| n.to_str()),
-            Some("LumenStream")
-        );
+    }
+
+    #[test]
+    fn downloads_folder_keeps_the_old_name_when_it_exists() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(default_downloads(t.path()), t.path().join("Volumen"));
+        std::fs::create_dir(t.path().join("LumenStream")).unwrap();
+        assert_eq!(default_downloads(t.path()), t.path().join("LumenStream"));
     }
 
     // Config antiga no disco (sem os campos novos) deve carregar com os

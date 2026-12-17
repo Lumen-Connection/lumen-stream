@@ -1,25 +1,42 @@
 <div align="center">
 
-# 📥 Lumen Stream
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-fundo-escuro.svg">
+  <img src="assets/brand/logo-fundo-claro.svg" alt="Volumen" width="420">
+</picture>
+</h1>
 
-**A lightweight, native media download hub that centralizes your downloads with high throughput, safe file handling, and zero tracking.**
+**Download, convert and listen. One native app for your media, with no accounts and no tracking.**
 
-Video and audio from every site `yt-dlp` supports, a resumable download queue, native PDF conversion, and a local library — all through a single, clean, extremely lightweight interface.
+Video and audio from every site `yt-dlp` supports, a full music library and player, sync with your phone over your own Wi-Fi, and native PDF conversion.
 
 ![Rust](https://img.shields.io/badge/Rust-2024-CE422B?logo=rust&logoColor=white)
-![egui](https://img.shields.io/badge/egui%20%2F%20eframe-0.27-FF5722)
+![egui](https://img.shields.io/badge/egui%20%2F%20eframe-0.38-2FE6C8)
 ![Windows](https://img.shields.io/badge/Windows-x64-0078D6?logo=windows&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-local-003B57?logo=sqlite&logoColor=white)
 ![License](https://img.shields.io/badge/license-AGPL--3.0-blue)
 
 </div>
 
+![Volumen home screen](assets/screenshots/home.png)
+
+| Songs and queue | Full-screen player | Themes |
+| --- | --- | --- |
+| ![Song list with the queue panel](assets/screenshots/library.png) | ![Full-screen player](assets/screenshots/player.png) | ![Theme gallery](assets/screenshots/themes.png) |
+
 ## About
 
-**Lumen Stream** is a native desktop app that centralizes media downloading in one efficient
+**Volumen** is a native desktop app that centralizes media downloading in one efficient
 place. You paste a link, pick a format, and it fetches the file through `yt-dlp` + `ffmpeg`,
 organizing everything into a local library you fully control. No accounts, no telemetry — your
 history stays on your machine, in a local SQLite database.
+
+Volumen is the new name of **Lumen Stream**. Update as usual: files, history and settings stay where they
+are. The executable, the data folder and the repository keep the old name so nothing breaks.
+
+Since 2.0 it also includes everything **Lumen Music** did. On first run it copies the library,
+playlists, likes and paired phones from Lumen Music, and leaves the old app's data untouched.
 
 It is the community "media" project of the [Lumen Connection](https://lumenconnection.com.br/)
 ecosystem, built to stop the abusive monetization of media download hubs by offering a free, open,
@@ -33,6 +50,21 @@ low memory use.
 - **Subtitles**, playlists, and **batch** downloads from a list of links
 - **Spotify metadata** resolved automatically (title/artist) for cleaner filenames
 - **Live stream recording** straight to disk
+- **Direct links** to images and GIFs saved as the original file, and any video clipped into a GIF
+
+### Music
+- **Library** by song, album and artist, from your folders and from what you download
+- **Playlists**, pin the ones you want in the sidebar, likes, play queue with drag to reorder, shuffle, repeat and sleep timer
+- **Import playlists** from public Spotify or YouTube links, matching each song before downloading
+- **Synced lyrics** from embedded tags or `.lrc` files
+- **Edit a song** and its **cover** right in the file: title, artist, album, genre, year, track, key and BPM
+- **Media keys** and system media controls, plus a full-screen player with a vinyl mode
+- **Phone sync** over your local network, paired with a one-time PIN. Off by default
+
+### Appearance
+- **48 themes**, dark and light, or follow the system
+- **Any accent colour**, or let it follow the cover of the song playing
+- **Theme editor** with live preview; copy a theme as text and share it
 
 ### Queue and organization
 - **Resumable queue** with rate limiting, concurrent fragments, and automatic retry
@@ -40,13 +72,12 @@ low memory use.
 - **Tracked folders** you can open, rename, and manage from inside the app
 
 ### Conversion
+- **Video, audio and images** to the common formats (MP4, MKV, WebM, MOV, AVI, MP3, M4A, FLAC, Opus, WAV, AIFF, PNG, JPG, WebP, AVIF, GIF, ICO, PDF and more), with `ffmpeg` under the hood
 - **Native PDF conversion** for documents and spreadsheets — no LibreOffice required
-- Media conversions handled by `ffmpeg` under the hood
 
-### Library
+### History
 - **Gallery** of everything you've downloaded, with thumbnails
-- **Mini-player** to preview audio without leaving the app
-- **Tag editing**, favorites, statistics, and audio transcription (Whisper)
+- Favorites, statistics, and audio transcription (Whisper)
 - **Safe deletion** — files go to the system Recycle Bin (recoverable) before anything is erased
 
 ### Privacy and safety
@@ -60,6 +91,7 @@ low memory use.
 - **UI:** egui / eframe (immediate mode)
 - **Storage:** SQLite (local database) + JSON config
 - **Media:** `yt-dlp` + `ffmpeg`, fetched on demand on first use
+- **Audio:** decoded by `ffmpeg`, played through rodio / WASAPI
 
 ## Requirements
 
@@ -75,6 +107,18 @@ cargo build --release
 
 The `lumen-stream.exe` binary lands in `target/release/`. On first run, the helper binaries
 (`yt-dlp`, `ffmpeg`) are downloaded automatically as needed.
+
+To try a build without touching your real data, point `LUMEN_DATA_DIR` at an empty folder before
+starting it.
+
+## Brand
+
+Logo files, colours and usage rules are in [`assets/brand`](assets/brand), with a
+[manual in Portuguese](assets/brand/manual-volumen.pdf).
+
+## Credits
+
+The 2.0 layout was inspired by [Kopuz](https://github.com/Kopuz-org/kopuz). No code was copied.
 
 ## License
 

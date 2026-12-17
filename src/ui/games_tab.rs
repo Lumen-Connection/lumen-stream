@@ -27,14 +27,14 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
 fn render_game_grid(app: &mut App, ui: &mut egui::Ui, pt: bool) {
     theme::card_frame().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("🎮").size(30.0));
+            ui.label(egui::RichText::new("\u{e26e}").size(30.0));
             ui.add_space(6.0);
             ui.vertical(|ui| {
                 ui.label(
                     egui::RichText::new("GTA V")
                         .color(theme::text())
                         .size(18.0)
-                        .strong(),
+                        .family(theme::bold()),
                 );
                 // No Linux o GTA V roda via Proton e não lê Documentos/Rockstar
                 // Games do sistema — a sincronização só funciona no Windows.
@@ -47,7 +47,7 @@ fn render_game_grid(app: &mut App, ui: &mut egui::Ui, pt: bool) {
                             "Windows-only feature — unavailable on Linux."
                         })
                         .color(theme::text_muted())
-                        .size(11.0),
+                        .size(12.0),
                     );
                 } else {
                     let dirs = games::gtav_user_music_dirs();
@@ -59,7 +59,7 @@ fn render_game_grid(app: &mut App, ui: &mut egui::Ui, pt: bool) {
                     ui.label(
                         egui::RichText::new(path_txt)
                             .color(theme::text_muted())
-                            .size(11.0),
+                            .size(12.0),
                     );
                     ui.label(
                         egui::RichText::new(if exists {
@@ -69,8 +69,8 @@ fn render_game_grid(app: &mut App, ui: &mut egui::Ui, pt: bool) {
                         } else {
                             "Folder doesn't exist yet — it'll be created on sync."
                         })
-                        .color(if exists { theme::accent() } else { theme::text_muted() })
-                        .size(11.0),
+                        .color(if exists { theme::accent_text() } else { theme::text_muted() })
+                        .size(12.0),
                     );
                 }
             });
@@ -152,7 +152,7 @@ fn render_gtav(app: &mut App, ui: &mut egui::Ui, pt: bool) {
                 for e in &history {
                     let mut checked = app.game_sync_selected.contains(&e.id);
                     let label = format!("{}  ·  {}", e.title, e.format.to_uppercase());
-                    if ui.checkbox(&mut checked, label).changed() {
+                    if theme::check(ui, &mut checked, &label).changed() {
                         if checked {
                             app.game_sync_selected.insert(e.id);
                         } else {
@@ -171,7 +171,7 @@ fn render_gtav(app: &mut App, ui: &mut egui::Ui, pt: bool) {
             egui::RichText::new(if pt { "Depois de sincronizar" } else { "After syncing" })
                 .color(theme::text())
                 .size(13.0)
-                .strong(),
+                .family(theme::bold()),
         );
         ui.label(
             egui::RichText::new(if pt {
@@ -187,7 +187,7 @@ fn render_gtav(app: &mut App, ui: &mut egui::Ui, pt: bool) {
                  MP3/M4A/AAC/WMA — formats like OPUS are converted to MP3 automatically on sync."
             })
             .color(theme::text_muted())
-            .size(11.0),
+            .size(12.0),
         );
     });
 
@@ -198,7 +198,7 @@ fn render_gtav(app: &mut App, ui: &mut egui::Ui, pt: bool) {
         .add_enabled(
             selected_count > 0,
             theme::accent_button(&format!(
-                "🎮  {} ({})",
+                "\u{e26e}  {} ({})",
                 if pt { "Sincronizar" } else { "Sync" },
                 selected_count
             ))

@@ -95,7 +95,8 @@ impl DownloadEngine {
                 let image = page
                     .render_with_config(&config)
                     .map_err(|e| e.to_string())?
-                    .as_image();
+                    .as_image()
+                    .map_err(|e| e.to_string())?;
 
                 let name = if total == 1 {
                     format!("{}.{}", stem, ext)
@@ -282,7 +283,7 @@ impl DownloadEngine {
             let mut pdoc: Option<printpdf::PdfDocumentReference> = None;
             for (i, page) in doc.pages().iter().enumerate() {
                 let bitmap = page.render_with_config(&config).map_err(|e| e.to_string())?;
-                let rgb = bitmap.as_image().to_rgb8();
+                let rgb = bitmap.as_image().map_err(|e| e.to_string())?.to_rgb8();
                 let (w, h) = rgb.dimensions();
                 let xobj = ImageXObject {
                     width: Px(w as usize),
@@ -386,6 +387,16 @@ impl DownloadEngine {
     ) -> Result<PathBuf, Box<dyn std::error::Error>> {
         let out_path = out.to_path_buf();
         let out_ret = out_path.clone();
+        // HEIC, AVIF e companhia viram PNG antes; a pasta some no fim.
+        let tmp = tempfile::tempdir()?;
+        let mut inputs = inputs;
+        for (i, p) in inputs.iter_mut().enumerate() {
+            if super::images::needs_ffmpeg_decode(p) {
+                let png = tmp.path().join(format!("{i}.png"));
+                self.still_image(p, &png, "png").await?;
+                *p = png;
+            }
+        }
 
         tokio::task::spawn_blocking(move || -> Result<(), String> {
             if inputs.is_empty() {

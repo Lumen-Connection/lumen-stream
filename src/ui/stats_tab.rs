@@ -178,8 +178,8 @@ fn section(ui: &mut egui::Ui, title: &str) {
     ui.label(
         egui::RichText::new(title)
             .color(theme::text_muted())
-            .size(11.0)
-            .strong(),
+            .size(12.0)
+            .family(theme::bold()),
     );
     ui.add_space(6.0);
 }
@@ -213,14 +213,14 @@ fn bar_row(ui: &mut egui::Ui, label: &str, count: i64, max: i64) {
         let (rect, _) =
             ui.allocate_exact_size(egui::vec2(200.0, 10.0), egui::Sense::hover());
         ui.painter()
-            .rect_filled(rect, egui::Rounding::same(3.0), theme::bg_card_hover());
+            .rect_filled(rect, egui::CornerRadius::same(3), theme::bg_card_hover());
         let frac = if max > 0 { count as f32 / max as f32 } else { 0.0 };
         let fill = egui::Rect::from_min_size(
             rect.min,
             egui::vec2(rect.width() * frac, rect.height()),
         );
         ui.painter()
-            .rect_filled(fill, egui::Rounding::same(3.0), theme::accent());
+            .rect_filled(fill, egui::CornerRadius::same(3), theme::accent());
         ui.label(
             egui::RichText::new(count.to_string())
                 .color(theme::text_faint())

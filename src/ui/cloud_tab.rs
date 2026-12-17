@@ -42,7 +42,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             egui::RichText::new(if pt { "Pasta da nuvem:" } else { "Cloud folder:" })
                 .color(theme::text_muted())
                 .size(12.0)
-                .strong(),
+                .family(theme::bold()),
         );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -65,7 +65,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 changed = true;
             }
             if ui
-                .add(theme::accent_button(if pt { "📁 Escolher" } else { "📁 Choose" }))
+                .add(theme::accent_button(if pt { "\u{e24a} Escolher" } else { "\u{e24a} Choose" }))
                 .clicked()
             {
                 if let Some(picked) = rfd::FileDialog::new().pick_folder() {
@@ -83,7 +83,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             egui::RichText::new(if pt { "Como funciona" } else { "How it works" })
                 .color(theme::text())
                 .size(14.0)
-                .strong(),
+                .family(theme::bold()),
         );
         ui.add_space(4.0);
         ui.label(
@@ -109,7 +109,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             })
             .color(theme::text_muted())
             .size(12.0)
-            .strong(),
+            .family(theme::bold()),
         );
         ui.add_space(4.0);
 
@@ -120,7 +120,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                     egui::RichText::new(format!("• {}", name))
                         .color(theme::text())
                         .size(12.0)
-                        .strong(),
+                        .family(theme::bold()),
                 );
                 ui.label(
                     egui::RichText::new(format!("— {}", desc))
@@ -156,9 +156,9 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         ui.label(
             egui::RichText::new(if pt {
-                "⚠ Defina a pasta da nuvem para a cópia funcionar."
+                "\u{e4e0} Defina a pasta da nuvem para a cópia funcionar."
             } else {
-                "⚠ Set the cloud folder for copying to work."
+                "\u{e4e0} Set the cloud folder for copying to work."
             })
             .color(theme::danger())
             .size(12.0),

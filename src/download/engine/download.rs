@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use yt_dlp::client::deps::Libraries;
 
 use super::fs_utils::{
     binary_path, cleanup_partials, concat_frag_groups, find_output, frag_bytes, part_bytes,
@@ -54,6 +53,9 @@ impl DownloadEngine {
         &self,
         url: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
+        if let Some(img) = self.direct_image(url).await {
+            return Ok(img.title);
+        }
         self.ytdlp_title(url).await
     }
 
@@ -63,6 +65,15 @@ impl DownloadEngine {
     ) -> Result<VideoPreview, Box<dyn std::error::Error>> {
         if let Some(cached) = self.preview_cache.lock().unwrap().get(url).cloned() {
             return Ok(cached);
+        }
+        if let Some(img) = self.direct_image(url).await {
+            return Ok(VideoPreview {
+                title: img.title,
+                est_size_video: Some(img.bytes.len() as i64),
+                thumbnail: super::net::thumbnail_from(&img.bytes),
+                image: Some(img.ext),
+                ..Default::default()
+            });
         }
         // Sempre pela invocação própria do yt-dlp: `ytdlp_preview` usa
         // `cmd.output()`, que drena stdout/stderr concorrentemente. Antes o
@@ -97,6 +108,12 @@ impl DownloadEngine {
             return self.ytdlp_download(url, &out, &opts, &on_progress).await;
         }
 
+        // Imagem fica como veio: é o arquivo original que a pessoa quer.
+        let giphy = super::images::giphy_original(url).filter(|_| opts.format == "gif");
+        if let Some(img) = self.direct_image(giphy.as_deref().unwrap_or(url)).await {
+            return Ok(super::images::save_image(&img, &out)?);
+        }
+
         let source = video_source_path(&out);
         let source = self.ytdlp_download(url, &source, &opts, &on_progress).await?;
 
@@ -111,9 +128,11 @@ impl DownloadEngine {
                 downloaded_bytes: 0,
             });
         };
-        let transcode = self
-            .transcode_video_profile(&source, &out, &opts.format, Some(&on_tc))
-            .await;
+        let transcode = if opts.format == "gif" {
+            self.transcode_media(&source, &out, &opts.gif, Some(&on_tc)).await
+        } else {
+            self.transcode_video_profile(&source, &out, &opts.format, Some(&on_tc)).await
+        };
         match transcode {
             Ok(()) => {
                 move_subtitle_sidecars(&source, &out);
@@ -242,6 +261,7 @@ impl DownloadEngine {
             est_size_audio: est,
             thumbnail,
             is_live,
+            image: None,
         })
     }
 
@@ -388,6 +408,10 @@ impl DownloadEngine {
                         "high" => {
                             cmd.arg("-S").arg("res:1080");
                         }
+                        // GIF grande não serve para nada; baixar 4K para isso, menos.
+                        _ if opts.format == "gif" => {
+                            cmd.arg("-S").arg("res:720");
+                        }
                         _ => {}
                     }
                 }
@@ -406,6 +430,10 @@ impl DownloadEngine {
                         }
                     }
                 }
+            }
+            if super::images::giphy_original(url).is_some() {
+                // Com o Accept padrão do yt-dlp, o Giphy devolve uma página.
+                cmd.arg("--add-headers").arg("Accept:*/*");
             }
             if use_player_client_fallback {
                 apply_youtube_player_fallback(&mut cmd, url);
@@ -745,12 +773,14 @@ impl DownloadEngine {
         Ok(items)
     }
 
-    pub async fn update_ytdlp(&self) -> Result<String, Box<dyn std::error::Error>> {
-        let yt = binary_path(&self.libs_dir, "yt-dlp");
-        let _ = std::fs::remove_file(&yt);
-        let libraries = Libraries::new(yt.clone(), self.ffmpeg_path.clone());
-        let path = libraries.install_youtube().await?;
-        Ok(path.to_string_lossy().to_string())
+    /// Atualiza o yt-dlp para o release mais recente. O executável atual só é
+    /// substituído depois que o novo foi baixado e verificado.
+    pub async fn update_ytdlp(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let changed = super::binaries::update_ytdlp(&self.libs_dir)
+            .await
+            .map_err(|e| e.to_string())?;
+        crate::applog::info(if changed { "yt-dlp atualizado" } else { "yt-dlp já está na última versão" });
+        Ok(())
     }
 
     /// Finaliza uma gravação de live interrompida: remuxa os `.part` de vídeo/áudio

@@ -11,9 +11,9 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
         theme::card_frame().show(ui, |ui| {
             ui.label(
                 egui::RichText::new(s.clip_detected)
-                    .color(theme::accent())
+                    .color(theme::accent_text())
                     .size(12.0)
-                    .strong(),
+                    .family(theme::bold()),
             );
             ui.label(
                 egui::RichText::new(crate::ui::music_tab::short_link(&link))
@@ -27,7 +27,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
                     app.clip_suggest = None;
                     app.start_url_download(link.clone(), MediaType::Video);
                 }
-                if ui.add(theme::ghost_button("✕")).clicked() {
+                if ui.add(theme::ghost_button("\u{e4f6}")).clicked() {
                     app.clip_suggest = None;
                 }
             });
@@ -48,8 +48,8 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(s.video_link)
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -67,18 +67,18 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
             }
             if ui
                 .add(
-                    egui::Button::new(egui::RichText::new("📋").color(theme::text()))
+                    egui::Button::new(egui::RichText::new("\u{e198}").color(theme::text()))
                         .fill(theme::bg_card())
                         .min_size(egui::vec2(40.0, 40.0)),
                 )
-                .on_hover_text("Colar")
+                .on_hover_text(if app.config.lang == crate::ui::i18n::Lang::Pt { "Colar" } else { "Paste" })
                 .clicked()
             {
                 if let Some(text) = theme::paste_clipboard() {
                     app.video_url = text.trim().to_string();
                 }
             }
-            let btn = theme::accent_button(&format!("⤓  {}", s.download))
+            let btn = theme::accent_button(&format!("\u{e20c}  {}", s.download))
                 .min_size(egui::vec2(120.0, 40.0));
             if ui.add(btn).clicked() {
                 submit = true;

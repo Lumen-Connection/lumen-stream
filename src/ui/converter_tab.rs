@@ -2,6 +2,10 @@ use crate::app::{App, DownloadPhase, MediaType};
 use crate::config::settings::ConvertEngine;
 use crate::ui::theme;
 
+const IMAGES: &[&str] = &[
+    "jpg", "jpeg", "png", "webp", "avif", "gif", "bmp", "tif", "tiff", "ico", "heic", "heif", "psd", "tga", "jp2",
+];
+
 pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let s = crate::ui::i18n::s(app.config.lang);
 
@@ -17,8 +21,8 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(s.conv_source)
                 .color(theme::text_muted())
-                .size(11.0)
-                .strong(),
+                .size(12.0)
+                .family(theme::bold()),
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -36,7 +40,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         });
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            if ui.add(theme::ghost_button("📚  Imagens → PDF")).clicked() {
+            if ui.add(theme::ghost_button("\u{e758}  Imagens → PDF")).clicked() {
                 multi_pdf = true;
             }
             if ui.add(theme::ghost_button(s.batch_convert)).clicked() {
@@ -101,17 +105,18 @@ fn pick_and_configure(app: &mut App) {
 }
 
 fn pick_batch(app: &mut App) {
-    use crate::download::engine::{categorize, output_formats};
     let Some(files) = rfd::FileDialog::new().pick_files() else {
         return;
     };
     if files.is_empty() {
         return;
     }
-    let formats = output_formats(categorize(&files[0]));
+    let formats = crate::download::engine::formats_for(&files);
     if formats.is_empty() {
         let mut op = app.operation.lock().unwrap();
-        op.phase = DownloadPhase::Failed("Tipo de arquivo não suportado para lote.".to_string());
+        op.phase = DownloadPhase::Failed(
+            "Nenhum formato serve para todos esses arquivos. Escolha arquivos do mesmo tipo.".to_string(),
+        );
         return;
     }
     let src_ext = files[0]
@@ -128,9 +133,9 @@ fn pick_batch(app: &mut App) {
 }
 
 fn batch_panel(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
-    use crate::download::engine::{categorize, output_formats, FileCategory};
+    use crate::download::engine::{categorize, formats_for, FileCategory};
     let category = categorize(&app.batch_convert[0]);
-    let formats = output_formats(category);
+    let formats = formats_for(&app.batch_convert);
     let mut start = false;
     let mut cancel = false;
 
@@ -138,7 +143,7 @@ fn batch_panel(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
         ui.label(
             egui::RichText::new(format!("{} ({})", s.batch_convert, app.batch_convert.len()))
                 .color(theme::text())
-                .strong(),
+                .family(theme::bold()),
         );
         ui.add_space(6.0);
         ui.label(s.f_format);
@@ -146,11 +151,7 @@ fn batch_panel(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
             for f in &formats {
                 let sel = app.batch_convert_format == *f;
                 if ui
-                    .add(egui::Button::new(*f).fill(if sel {
-                        theme::accent()
-                    } else {
-                        theme::bg_card()
-                    }))
+                    .add(theme::choice(*f, sel))
                     .clicked()
                 {
                     app.batch_convert_format = f.to_string();
@@ -168,12 +169,12 @@ fn batch_panel(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
             };
             ui.label(
                 egui::RichText::new(if pt {
-                    format!("⚙  Motor: {}  ·  troque em Configurações para mais fidelidade", eng)
+                    format!("\u{e272}  Motor: {}  ·  troque em Configurações para mais fidelidade", eng)
                 } else {
-                    format!("⚙  Engine: {}  ·  change it in Settings for higher fidelity", eng)
+                    format!("\u{e272}  Engine: {}  ·  change it in Settings for higher fidelity", eng)
                 })
                 .color(theme::text_faint())
-                .size(11.0),
+                .size(12.0),
             );
         }
         ui.add_space(8.0);
@@ -279,7 +280,7 @@ fn start_batch_convert(app: &mut App) {
 
 fn images_to_pdf_flow(app: &mut App) {
     let Some(files) = rfd::FileDialog::new()
-        .add_filter("Imagens", &["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif"])
+        .add_filter("Imagens", IMAGES)
         .pick_files()
     else {
         return;
@@ -441,7 +442,7 @@ fn transcribe_flow(app: &mut App) {
 }
 
 pub fn configure_for_file(app: &mut App, picked: std::path::PathBuf) {
-    use crate::download::engine::{categorize, output_formats};
+    use crate::download::engine::formats_for;
 
     let stem = picked
         .file_stem()
@@ -456,8 +457,7 @@ pub fn configure_for_file(app: &mut App, picked: std::path::PathBuf) {
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
 
-    let category = categorize(&picked);
-    let formats = output_formats(category);
+    let formats = formats_for(&[&picked]);
 
     if formats.is_empty() {
         let mut op = app.operation.lock().unwrap();
@@ -487,6 +487,7 @@ pub fn configure_for_file(app: &mut App, picked: std::path::PathBuf) {
     op.subfolder_name = String::new();
     op.output_format = default_format.to_string();
     op.quality = String::from("best");
+    op.convert_preset = String::new();
     op.url = String::new();
     op.phase = DownloadPhase::Configuring;
 }
@@ -500,10 +501,10 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
 
     theme::card_frame().show(ui, |ui| {
         ui.label(
-            egui::RichText::new(if pt { "💧 Marca d'água" } else { "💧 Watermark" })
+            egui::RichText::new(if pt { "\u{e210} Marca d'água" } else { "\u{e210} Watermark" })
                 .color(theme::text())
                 .size(16.0)
-                .strong(),
+                .family(theme::bold()),
         );
         ui.label(
             egui::RichText::new(if pt {
@@ -517,7 +518,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(8.0);
 
         ui.horizontal(|ui| {
-            if ui.add(theme::ghost_button(if pt { "🖼 Escolher imagem" } else { "🖼 Choose image" })).clicked() {
+            if ui.add(theme::ghost_button(if pt { "\u{e2ca} Escolher imagem" } else { "\u{e2ca} Choose image" })).clicked() {
                 pick_img = true;
             }
             let name = std::path::Path::new(&app.config.watermark_path)
@@ -535,7 +536,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
             if let Some(tex) = app.gallery_textures.get(&key) {
-                let [w, h] = tex.size();
+                let [w, h] = tex.resolution();
                 let tw = 90.0;
                 let th = (tw * h as f32 / w.max(1) as f32).min(90.0);
                 ui.add_space(4.0);
@@ -547,12 +548,11 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(if pt { "Posição" } else { "Position" });
             let opts = [
-                ("tl", "↖"), ("tr", "↗"), ("center", "●"), ("bl", "↙"), ("br", "↘"),
+                ("tl", "\u{e090}"), ("tr", "\u{e092}"), ("center", "●"), ("bl", "\u{e040}"), ("br", "\u{e042}"),
             ];
             for (val, label) in opts {
                 let sel = app.config.watermark_pos == val;
-                let fill = if sel { theme::accent() } else { theme::bg_card() };
-                if ui.add(egui::Button::new(label).fill(fill)).clicked() && !sel {
+                if ui.add(theme::choice(label, sel)).clicked() && !sel {
                     app.config.watermark_pos = val.to_string();
                     changed = true;
                 }
@@ -581,7 +581,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if ui
-                .add(theme::accent_button(if pt { "🎬 Selecionar vídeo..." } else { "🎬 Select video..." }))
+                .add(theme::accent_button(if pt { "\u{e8c2} Selecionar vídeo..." } else { "\u{e8c2} Select video..." }))
                 .clicked()
             {
                 if let Some(v) = rfd::FileDialog::new()
@@ -598,7 +598,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                ui.label(egui::RichText::new(name).color(theme::text_faint()).size(11.0));
+                ui.label(egui::RichText::new(name).color(theme::text_faint()).size(12.0));
             }
         });
 
@@ -616,7 +616,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
             }
             ui.add_space(6.0);
             if let Some(tex) = &app.wm_preview_tex {
-                let [w, h] = tex.size();
+                let [w, h] = tex.resolution();
                 let tw = (ui.available_width() - 2.0).min(w as f32);
                 let th = tw * h as f32 / w.max(1) as f32;
                 ui.add(egui::Image::from_texture((tex.id(), egui::vec2(tw, th))));
@@ -627,7 +627,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
                     ui.label(
                         egui::RichText::new(if pt { "Atualizando prévia..." } else { "Updating preview..." })
                             .color(theme::text_muted())
-                            .size(11.0),
+                            .size(12.0),
                     );
                 });
             }
@@ -639,7 +639,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
                     "Select a video to preview the mark applied and confirm."
                 })
                 .color(theme::text_faint())
-                .size(11.0),
+                .size(12.0),
             );
         }
         ui.add_space(8.0);
@@ -650,9 +650,9 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
         let has_video = app.wm_preview_video.is_some();
         ui.horizontal(|ui| {
             let btn = theme::accent_button(if pt {
-                "✅ Aplicar e salvar"
+                "\u{e184} Aplicar e salvar"
             } else {
-                "✅ Apply & save"
+                "\u{e184} Apply & save"
             })
             .min_size(egui::vec2(160.0, 36.0));
             if ui.add_enabled(has_wm && has_video, btn).clicked() {
@@ -675,7 +675,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
                     "Select a video above to enable."
                 })
                 .color(theme::text_faint())
-                .size(11.0),
+                .size(12.0),
             );
         }
         if !has_wm {
@@ -686,7 +686,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
                     "Choose the mark image first."
                 })
                 .color(theme::text_faint())
-                .size(11.0),
+                .size(12.0),
             );
         }
     });
@@ -873,10 +873,10 @@ fn watermark_flow(app: &mut App) {
 /// anterior e aplicamos padding simétrico.
 fn centered_h_row(
     ui: &mut egui::Ui,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
-    let id = ui.id().with(id_salt);
+    let id = ui.scope_id().with(id_salt);
     let content_w = ui
         .ctx()
         .data(|d| d.get_temp::<f32>(id))
@@ -905,13 +905,13 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.label(
                 egui::RichText::new(if pt {
-                    "🖼 Imagens em lote"
+                    "\u{e2ca} Imagens em lote"
                 } else {
-                    "🖼 Batch images"
+                    "\u{e2ca} Batch images"
                 })
                 .color(theme::text())
                 .size(16.0)
-                .strong(),
+                .family(theme::bold()),
             );
             ui.label(
                 egui::RichText::new(if pt {
@@ -926,7 +926,7 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
 
             centered_h_row(ui, "img_batch_fmt", |ui| {
                 ui.label(if pt { "Formato" } else { "Format" });
-                for f in ["jpg", "png", "webp"] {
+                for f in ["jpg", "png", "webp", "avif"] {
                     let sel = app.config.image_format == f;
                     let fill = if sel {
                         theme::accent()
@@ -986,7 +986,7 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
                         "PNG is lossless — quality does not apply."
                     })
                     .color(theme::text_faint())
-                    .size(11.0),
+                    .size(12.0),
                 );
             }
 
@@ -1012,7 +1012,7 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
                         format!("{} image(s) selected", n)
                     })
                     .color(theme::text())
-                    .strong(),
+                    .family(theme::bold()),
                 );
 
                 // Pasta de destino visível e alterável.
@@ -1034,12 +1034,12 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
                     ui.label(
                         egui::RichText::new(if pt { "Destino:" } else { "Output:" })
                             .color(theme::text_muted())
-                            .size(11.0),
+                            .size(12.0),
                     );
                     ui.label(
                         egui::RichText::new(truncate_path(&dir_txt, 48))
                             .color(theme::text())
-                            .size(11.0),
+                            .size(12.0),
                     );
                     if ui
                         .button(if pt {
@@ -1070,7 +1070,7 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
                                         .size(12.0),
                                 );
                                 if ui
-                                    .small_button("✕")
+                                    .small_button("\u{e4f6}")
                                     .on_hover_text(if pt {
                                         "Remover"
                                     } else {
@@ -1109,7 +1109,7 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
         if let Some(files) = rfd::FileDialog::new()
             .add_filter(
                 "Imagens",
-                &["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif", "heic", "heif"],
+                IMAGES,
             )
             .pick_files()
         {
@@ -1255,36 +1255,36 @@ fn pdf_card(app: &mut App, ui: &mut egui::Ui) {
     theme::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.label(
-            egui::RichText::new(if pt { "📄 Ferramentas de PDF" } else { "📄 PDF tools" })
+            egui::RichText::new(if pt { "\u{e23a} Ferramentas de PDF" } else { "\u{e23a} PDF tools" })
                 .color(theme::text())
                 .size(16.0)
-                .strong(),
+                .family(theme::bold()),
         );
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            if ui.add(theme::ghost_button(if pt { "📎 Juntar PDFs" } else { "📎 Merge PDFs" })).clicked() {
+            if ui.add(theme::ghost_button(if pt { "\u{e39a} Juntar PDFs" } else { "\u{e39a} Merge PDFs" })).clicked() {
                 merge = true;
             }
-            if ui.add(theme::ghost_button(if pt { "✂ Separar páginas" } else { "✂ Split pages" })).clicked() {
+            if ui.add(theme::ghost_button(if pt { "\u{eae0} Separar páginas" } else { "\u{eae0} Split pages" })).clicked() {
                 split = true;
             }
-            if ui.add(theme::ghost_button("↻ 90°")).clicked() {
+            if ui.add(theme::ghost_button("\u{e036} 90°")).clicked() {
                 rotate = Some(90);
             }
-            if ui.add(theme::ghost_button("↻ 180°")).clicked() {
+            if ui.add(theme::ghost_button("\u{e036} 180°")).clicked() {
                 rotate = Some(180);
             }
-            if ui.add(theme::ghost_button("↻ 270°")).clicked() {
+            if ui.add(theme::ghost_button("\u{e036} 270°")).clicked() {
                 rotate = Some(270);
             }
             if ui
-                .add(theme::ghost_button(if pt { "🔀 Reordenar" } else { "🔀 Reorder" }))
+                .add(theme::ghost_button(if pt { "\u{e422} Reordenar" } else { "\u{e422} Reorder" }))
                 .clicked()
             {
                 reorder = true;
             }
             if ui
-                .add(theme::ghost_button(if pt { "🗜 Comprimir" } else { "🗜 Compress" }))
+                .add(theme::ghost_button(if pt { "\u{e958} Comprimir" } else { "\u{e958} Compress" }))
                 .clicked()
             {
                 compress = true;
@@ -1297,7 +1297,7 @@ fn pdf_card(app: &mut App, ui: &mut egui::Ui) {
                 "Compress rasterizes pages (good for scans; text becomes image)."
             })
             .color(theme::text_faint())
-            .size(11.0),
+            .size(12.0),
         );
     });
 
