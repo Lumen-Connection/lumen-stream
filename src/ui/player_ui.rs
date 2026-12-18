@@ -199,7 +199,7 @@ pub fn render_bar(app: &mut App, root: &mut Ui) {
                 ui.add_space(12.0);
 
                 let vol_w = if full.width() > 900.0 { 96.0 } else { 0.0 };
-                let right_w = 6.0 * 36.0 + 8.0 + vol_w + if vol_w > 0.0 { 4.0 } else { 0.0 };
+                let right_w = 7.0 * 36.0 + 8.0 + vol_w + if vol_w > 0.0 { 4.0 } else { 0.0 };
                 let middle = (ui.available_width() - right_w - 16.0).max(150.0);
                 ui.allocate_ui_with_layout(vec2(middle, BAR_H), Layout::left_to_right(Align::Center), |ui| {
                     ui.set_min_width(middle);
@@ -240,6 +240,12 @@ pub fn render_bar(app: &mut App, root: &mut Ui) {
                         Layout::left_to_right(Align::Center),
                         |ui| volume(app, ui, vol_w),
                     );
+                    let sound_on = app.config.sound.eq_on || app.config.sound.normalize;
+                    let tip = tr(p, "Equalizador e volume", "Equalizer and volume");
+                    if theme::icon_button(ui, ic::SLIDERS_HORIZONTAL, 18.0, sound_on, tip).clicked() {
+                        app.go(Tab::Settings);
+                        app.settings_section = crate::ui::settings_tab::Section::Sound;
+                    }
                     sleep_button(app, ui);
                     like_button(app, ui, 18.0);
                     edit_button(app, ui);

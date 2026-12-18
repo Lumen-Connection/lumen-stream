@@ -7,6 +7,7 @@ use crate::ui::theme;
 pub enum Section {
     #[default]
     Look,
+    Sound,
     Library,
     Downloads,
     System,
@@ -22,6 +23,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         for (section, label) in [
             (Section::Look, if pt { "Aparência" } else { "Appearance" }),
+            (Section::Sound, if pt { "Som" } else { "Sound" }),
             (Section::Library, if pt { "Música e celular" } else { "Music and phone" }),
             (Section::Downloads, "Downloads"),
             (Section::System, if pt { "Sistema" } else { "System" }),
@@ -49,6 +51,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
                 card_accessibility(&mut cols[ncols - 1], app, &mut changed);
             });
         }
+        Section::Sound => crate::ui::sound_card::render(app, ui),
         Section::Library => ui.columns(ncols, |cols| {
             crate::ui::music_settings::library_card(app, ctx, &mut cols[0]);
             if ncols == 1 {

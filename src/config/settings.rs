@@ -144,6 +144,9 @@ pub struct Config {
     pub sync_enabled: bool,
     #[serde(default)]
     pub queue_panel: bool,
+    /// Equalizador e normalização de volume.
+    #[serde(default)]
+    pub sound: crate::music::sound::Settings,
     /// Procurar nova versão do app (GitHub Releases) ao abrir, 1×/dia.
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
@@ -360,6 +363,7 @@ impl Default for Config {
             auto_library: true,
             sync_enabled: false,
             queue_panel: false,
+            sound: Default::default(),
             auto_check_updates: true,
             last_app_update_check: 0,
             skipped_version: String::new(),

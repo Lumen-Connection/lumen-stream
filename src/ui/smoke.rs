@@ -125,7 +125,7 @@ fn every_screen_draws_and_the_main_flows_work() {
                 assert!(!texts.is_empty(), "{tab:?} não desenhou nada");
             }
             h.app.go(Tab::Settings);
-            for s in [Section::Look, Section::Library, Section::Downloads, Section::System] {
+            for s in [Section::Look, Section::Sound, Section::Library, Section::Downloads, Section::System] {
                 h.app.settings_section = s;
                 h.frame(vec![]);
                 h.frame(vec![]);
@@ -475,4 +475,66 @@ fn own_title_bar_controls_the_window() {
     assert!(sent(&mut h, logo, Some(logo + vec2(0.0, 60.0))).contains(&Cmd::StartDrag));
     sent(&mut h, Pos2::new(200.0, 30.0), None);
     assert!(h.app.cmd_palette_open);
+}
+
+#[test]
+fn volume_controls_shape_the_settings_from_the_player_button() {
+    use crate::music::sound::{BANDS, BUILTIN, Level};
+    let mut h = Harness::new();
+    h.size = vec2(1440.0, 1000.0);
+    h.app.config.sound = Default::default();
+    let ids: Vec<i64> = h.app.music.tracks.iter().map(|t| t.id).collect();
+    h.app.music.play_all(ids, "Teste");
+    h.app.go(Tab::Home);
+    h.frame(vec![]);
+    let at = h.find(egui_phosphor::regular::SLIDERS_HORIZONTAL);
+    h.click(at, PointerButton::Primary);
+    assert!(h.app.active_tab == Tab::Settings && h.app.settings_section == Section::Sound);
+
+    let at = h.find("Normalização de volume");
+    h.click(at, PointerButton::Primary);
+    let at = h.find("Alto");
+    h.click(at, PointerButton::Primary);
+    assert!(h.app.config.sound.normalize && h.app.config.sound.level == Level::Loud);
+
+    let at = h.find("Equalizador");
+    h.click(at, PointerButton::Primary);
+    assert!(h.app.config.sound.eq_on);
+
+    // Clicar acima do zero na coluna de 60 Hz reforça só essa faixa.
+    let low = h.find("60Hz");
+    let zero = h.find("0dB").y;
+    let top = h.find("+12dB").y;
+    h.click(Pos2::new(low.x, (zero + top) / 2.0), PointerButton::Primary);
+    let gains = h.app.config.sound.gains;
+    assert!((gains[0] - 6.0).abs() <= 1.0, "{gains:?}");
+    assert_eq!(&gains[1..], &[0.0; BANDS - 1]);
+
+    let at = h.find("Salvar predefinição");
+    h.time += 1.0;
+    h.click(at, PointerButton::Primary);
+    let field = h.find("Nome da predefinição");
+    h.click(field, PointerButton::Primary);
+    h.frame(vec![Event::Text("Meu carro".into())]);
+    let at = h.find("Salvar");
+    let all = h.frame(vec![]);
+    let save = all.iter().find(|(t, _)| t == "Salvar").map(|x| x.1.center()).unwrap_or(at);
+    h.click(save, PointerButton::Primary);
+    assert_eq!(h.app.config.sound.presets.len(), 1);
+    assert_eq!(h.app.config.sound.presets[0].name, "Meu carro");
+    assert!(h.frame(vec![]).iter().any(|(t, _)| t == "Meu carro"), "a caixa mostra o nome");
+
+    let at = h.find("Redefinir");
+    h.click(at, PointerButton::Primary);
+    assert_eq!(h.app.config.sound.gains, [0.0; BANDS]);
+    assert!(h.frame(vec![]).iter().any(|(t, _)| t == BUILTIN[0].pt));
+
+    // Na janela mínima, nada passa da borda.
+    h.size = vec2(700.0, 450.0);
+    h.frame(vec![]);
+    for (t, r) in h.frame(vec![]) {
+        assert!(r.max.x <= h.size.x + 1.0, "“{t}” sai da janela ({r:?})");
+    }
+    h.app.config.sound = Default::default();
+    h.app.music.set_sound(Default::default());
 }

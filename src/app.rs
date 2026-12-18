@@ -349,10 +349,11 @@ impl App {
 
         // Sem conseguir abrir o banco, o resto do app ainda serve: a biblioteca
         // fica em memória e o erro vai para o log.
-        let music = crate::music::Music::new(config.db_path(), ctx).unwrap_or_else(|e| {
+        let mut music = crate::music::Music::new(config.db_path(), ctx).unwrap_or_else(|e| {
             crate::applog::error(&format!("biblioteca de música: {e}"));
             crate::music::Music::new(":memory:".into(), ctx).expect("SQLite em memória")
         });
+        music.set_sound(config.sound.live());
         if !config.music_folders.is_empty() {
             music.start_scan(config.music_folders.clone(), ctx);
         }
