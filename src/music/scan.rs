@@ -74,7 +74,8 @@ pub fn split_name(stem: &str) -> (String, String) {
     }
 }
 
-/// Letra gravada no arquivo, ou num `.lrc` ao lado dele.
+/// Letra num `.lrc` ao lado do arquivo, gravada nele ou, por último, num `.txt` de
+/// mesmo nome (é o que a transcrição salva).
 pub fn read_lyrics(path: &Path) -> Option<String> {
     let sidecar = std::fs::read_to_string(path.with_extension("lrc")).ok();
     sidecar
@@ -85,6 +86,7 @@ pub fn read_lyrics(path: &Path) -> Option<String> {
                 .map(str::to_string)
                 .next()
         })
+        .or_else(|| std::fs::read_to_string(path.with_extension("txt")).ok())
         .filter(|s| !s.trim().is_empty())
 }
 
@@ -224,6 +226,17 @@ mod tests {
         assert_eq!(s("A - B - C"), ("A".into(), "B - C".into()));
         assert_eq!(s("Só título"), (String::new(), "Só título".into()));
         assert_eq!(s("hífen-colado"), (String::new(), "hífen-colado".into()));
+    }
+
+    #[test]
+    fn the_timed_file_wins_over_the_plain_text_next_to_the_song() {
+        let dir = tempfile::tempdir().unwrap();
+        let song = dir.path().join("a.webm");
+        assert_eq!(read_lyrics(&song), None);
+        std::fs::write(dir.path().join("a.txt"), "texto solto").unwrap();
+        assert_eq!(read_lyrics(&song).as_deref(), Some("texto solto"));
+        std::fs::write(dir.path().join("a.lrc"), "[00:01.00]com tempo").unwrap();
+        assert_eq!(parse_lyrics(&read_lyrics(&song).unwrap())[0].at_ms, Some(1000));
     }
 
     #[test]

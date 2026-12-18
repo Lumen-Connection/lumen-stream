@@ -204,6 +204,11 @@ impl Music {
         self.player.is_some()
     }
 
+    /// Relê a letra na próxima vez: uma transcrição pode ter acabado de criá-la.
+    pub fn forget_lyrics(&mut self) {
+        self.lyrics = None;
+    }
+
     /// Letra da música atual: `None` enquanto lê, lista vazia se não há.
     pub fn lyrics(&mut self) -> Option<Vec<LyricLine>> {
         let t = self.current()?;

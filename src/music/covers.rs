@@ -225,10 +225,21 @@ fn to_color_image(img: &image::RgbaImage) -> ColorImage {
     ColorImage::from_rgba_unmultiplied(size, img)
 }
 
+/// Capa que o app guarda para uma música cujo arquivo não aceita uma (WebM, por
+/// exemplo). Vale sobre a do arquivo; vazia quer dizer "sem capa".
+pub fn own_cover(track: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let name: String = Sha256::digest(track.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect();
+    crate::paths::data_dir().join("covers").join(format!("{name}.jpg"))
+}
+
 pub fn read_art(art: &Art) -> Option<Vec<u8>> {
     match art {
         Art::Image(p) => std::fs::read(p).ok(),
         Art::Track(p) => {
+            if let Ok(own) = std::fs::read(own_cover(p)) {
+                return (!own.is_empty()).then_some(own);
+            }
             let path = Path::new(p);
             embedded(path).or_else(|| std::fs::read(folder_image(path)?).ok())
         }

@@ -75,6 +75,7 @@ fn seek_bar(app: &mut App, ui: &mut Ui, width: f32) {
     let dur = app.music.duration_ms();
     let frac = if dur > 0 { app.music.position_ms() as f32 / dur as f32 } else { 0.0 };
     let shown = app.player_ui.seeking.unwrap_or(frac);
+    let skin = app.skin();
     let time = |ui: &mut Ui, ms: u64, align| {
         let (r, _) = ui.allocate_exact_size(vec2(44.0, 16.0), Sense::hover());
         let at = if align == Align2::RIGHT_CENTER { r.right_center() } else { r.left_center() };
@@ -84,7 +85,7 @@ fn seek_bar(app: &mut App, ui: &mut Ui, width: f32) {
         ui.spacing_mut().item_spacing.x = 8.0;
         time(ui, (shown as f64 * dur as f64) as u64, Align2::RIGHT_CENTER);
         let label = tr(p, "Posição da música", "Song position");
-        let (picked, released, _) = widgets::thin_bar(ui, (width - 104.0).max(40.0), shown, label);
+        let (picked, released, _) = widgets::thin_bar(ui, (width - 104.0).max(40.0), shown, label, skin);
         if picked.is_some() {
             app.player_ui.seeking = picked;
         }
@@ -112,7 +113,7 @@ fn volume(app: &mut App, ui: &mut Ui, width: f32) {
     // A roda do mouse sobre o ícone ou a barra também ajusta.
     let mut area = b.rect;
     if width > 0.0 {
-        let (picked, _, r) = widgets::thin_bar(ui, width, v, "Volume");
+        let (picked, _, r) = widgets::thin_bar(ui, width, v, "Volume", None);
         if let Some(v) = picked {
             app.music.set_volume(v);
         }
@@ -214,8 +215,10 @@ pub fn render_bar(app: &mut App, root: &mut Ui) {
                     }
                     ui.add_space(8.0);
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 5.0;
-                        ui.add_space((BAR_H - 42.0) / 2.0);
+                        // O viajante do cenário é mais alto que a linha: ganha folga.
+                        let gap = if app.skin().is_some() { 9.0 } else { 5.0 };
+                        ui.spacing_mut().item_spacing.y = gap;
+                        ui.add_space((BAR_H - 37.0 - gap) / 2.0);
                         let w = ui.available_width();
                         title_line(app, ui, w);
                         seek_bar(app, ui, w);
@@ -478,8 +481,8 @@ fn lyrics_view(app: &mut App, ui: &mut Ui, size: f32) {
     if lines.is_empty() {
         let hint = tr(
             p,
-            "Esta música não tem letra. Um arquivo .lrc com o mesmo nome, na mesma pasta, aparece aqui.",
-            "No lyrics for this song. A .lrc file with the same name in the same folder shows up here.",
+            "Esta música não tem letra. Transcreva-a no Converter, ou coloque um arquivo .lrc com o mesmo nome na pasta dela.",
+            "No lyrics for this song. Transcribe it in Converter, or put a .lrc file with the same name in its folder.",
         );
         ui.add(egui::Label::new(RichText::new(hint).color(theme::text_muted())).wrap());
         return;
@@ -532,11 +535,25 @@ pub fn paint_backdrop(app: &mut App, ui: &Ui, rect: Rect, cover: f32) -> bool {
     true
 }
 
+/// Fundo do tema, quando ele tem um: a imagem da pessoa ou o desenho do app.
+/// Em alto contraste não entra: ali nada deve disputar com o texto. Devolve se
+/// pintou uma imagem, para os painéis ficarem translúcidos.
+pub fn paint_scene(app: &App, ui: &Ui, rect: Rect) -> bool {
+    let Some(skin) = app.skin().filter(|_| !app.config.high_contrast) else { return false };
+    let k = theme::colors();
+    let image = skin.paint_user_background(ui.painter(), rect, &k);
+    if !image {
+        skin.paint_backdrop(ui.painter(), rect, &k);
+    }
+    image
+}
+
 pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
     let p = pt(app);
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::bg_app())).show(root, |ui| {
         let full = ui.max_rect();
         paint_backdrop(app, ui, full, 0.74);
+        paint_scene(app, ui, full);
         let Some(t) = app.music.current().cloned() else {
             app.player_ui.fullscreen = false;
             return;

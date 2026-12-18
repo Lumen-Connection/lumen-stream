@@ -16,10 +16,16 @@ struct Harness {
     /// Pedidos feitos à janela no último quadro.
     commands: Vec<egui::ViewportCommand>,
     _rt: tokio::runtime::Runtime,
+    /// Os testes daqui dividem o banco: um de cada vez.
+    _turn: std::sync::MutexGuard<'static, ()>,
 }
+
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Harness {
     fn new() -> Self {
+        // Um teste que falhou não pode travar os outros.
+        let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let rt = tokio::runtime::Runtime::new().unwrap();
         let ctx = egui::Context::default();
         crate::ui::theme::install_fonts(&ctx);
@@ -42,7 +48,7 @@ impl Harness {
                 })
                 .unwrap();
         }
-        let mut h = Harness { ctx, app, size: vec2(1280.0, 800.0), time: 0.0, commands: vec![], _rt: rt };
+        let mut h = Harness { ctx, app, size: vec2(1280.0, 800.0), time: 0.0, commands: vec![], _rt: rt, _turn: turn };
         h.app.music.tick(&h.ctx, None, false);
         h
     }
@@ -202,6 +208,22 @@ fn every_screen_draws_and_the_main_flows_work() {
             assert!(has(&h.frame(vec![]), "Faixa 20"));
         }
     }
+    // Temas com cenário: barra de baixo e tela cheia, larga e estreita.
+    for id in ["blue-hour", "yellow-fog", "red-heist", "reactor"] {
+        h.app.config.palette_dark = id.into();
+        h.app.apply_theme(&h.ctx);
+        assert!(h.app.skin().is_some(), "{id} sem cenário");
+        for fullscreen in [false, true] {
+            h.app.player_ui.fullscreen = fullscreen;
+            for size in [vec2(1440.0, 860.0), vec2(700.0, 450.0)] {
+                h.size = size;
+                h.frame(vec![]);
+                assert!(has(&h.frame(vec![]), "Faixa 20"));
+            }
+        }
+    }
+    h.app.config.palette_dark = crate::ui::palettes::DEFAULT_DARK.into();
+    h.app.apply_theme(&h.ctx);
     h.app.player_ui.fullscreen = false;
     h.size = vec2(1440.0, 860.0);
 
@@ -252,8 +274,20 @@ fn editing_a_song_changes_the_file_the_list_and_the_cover() {
     ed.t.artist = "Os Vagões".into();
     assert!(!super::tag_editor::set_cover(&ctx, ed, &song), "áudio não é imagem");
     assert!(super::tag_editor::set_cover(&ctx, ed, &png));
-    h.frame(vec![]);
-    assert!(has(&h.frame(vec![]), "Tirar capa"));
+    // Antes de virar capa, a imagem é enquadrada; cabe na janela mínima.
+    for size in [vec2(700.0, 450.0), vec2(1280.0, 800.0)] {
+        h.size = size;
+        h.frame(vec![]);
+        let all = h.frame(vec![]);
+        for s in ["Usar esta capa", "Centralizar", "Voltar"] {
+            let r = all.iter().find(|(t, _)| t == s).unwrap_or_else(|| panic!("falta “{s}”")).1;
+            assert!(r.min.y >= 0.0 && r.max.y <= size.y, "“{s}” fora da janela de {size}: {r:?}");
+        }
+    }
+    let at = h.find("Usar esta capa");
+    h.click(at, PointerButton::Primary);
+    let shown = h.frame(vec![]);
+    assert!(has(&shown, "Tirar capa") && has(&shown, "Ajustar enquadramento"));
     let at = h.find("Salvar");
     h.click(at, PointerButton::Primary);
     assert!(h.app.tag_editor.is_none());
@@ -281,6 +315,120 @@ fn editing_a_song_changes_the_file_the_list_and_the_cover() {
         h.click(at, PointerButton::Primary);
     }
     assert!(read_art(&Art::Track(path)).is_none());
+}
+
+#[test]
+fn a_song_can_be_edited_from_the_home_screen() {
+    let mut h = Harness::new();
+    h.size = vec2(1440.0, 1400.0);
+    // Sem álbum: vira um cartão só dela em "Adicionadas há pouco".
+    let new = NewTrack { title: "Solta".into(), path: "/nada/solta.mp3".into(), ..Default::default() };
+    let (id, _) = h.app.music.lib.add_track(&new).unwrap();
+    h.app.go(Tab::Home);
+    h.frame(vec![]);
+    let card = |h: &mut Harness| {
+        let all = h.frame(vec![]);
+        // O mesmo nome está no destaque do topo; o cartão é o de baixo.
+        let found = all.iter().filter(|(t, _)| t == "Solta").map(|x| x.1.center());
+        found.max_by(|a, b| a.y.total_cmp(&b.y)).expect("o cartão da música")
+    };
+
+    let at = card(&mut h);
+    h.click(at, PointerButton::Secondary);
+    let item = h.find("Editar música e capa");
+    h.click(item, PointerButton::Primary);
+    assert!(h.app.tag_editor.is_some(), "botão direito no cartão");
+    h.app.tag_editor = None;
+    h.frame(vec![]);
+
+    let at = card(&mut h);
+    h.frame(vec![Event::PointerMoved(at)]);
+    let all = h.frame(vec![]);
+    let pencils = all.iter().filter(|(t, _)| t == egui_phosphor::regular::PENCIL_SIMPLE);
+    let pencil = pencils.map(|x| x.1.center()).max_by(|a, b| a.y.total_cmp(&b.y)).expect("o lápis");
+    assert!(pencil.distance(at) < 260.0, "o lápis é o da capa, não o dos atalhos");
+    h.click(pencil, PointerButton::Primary);
+    assert!(h.app.tag_editor.is_some(), "lápis na capa");
+    assert!(h.app.music.queue.current.is_none(), "editar não toca a música");
+    h.app.music.lib.remove_track(id);
+}
+
+#[test]
+fn a_file_that_cannot_hold_a_cover_still_gets_one() {
+    use crate::music::covers::{Art, own_cover, read_art};
+    let mut h = Harness::new();
+    let dir = tempfile::tempdir().unwrap();
+    // Começo de um WebM: o app toca pelo ffmpeg, mas não grava etiquetas nele.
+    let song = dir.path().join("faixa.webm");
+    std::fs::write(&song, b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01webm").unwrap();
+    let path = song.to_string_lossy().to_string();
+    let new = NewTrack { title: "Em WebM".into(), path: path.clone(), ..Default::default() };
+    let (id, _) = h.app.music.lib.add_track(&new).unwrap();
+    h.frame(vec![]);
+    let png = dir.path().join("foto.png");
+    image::RgbaImage::from_pixel(300, 200, image::Rgba([10, 20, 30, 255])).save(&png).unwrap();
+    h.app.open_tag_editor(path.clone());
+    let ctx = h.ctx.clone();
+    assert!(super::tag_editor::set_cover(&ctx, h.app.tag_editor.as_mut().unwrap(), &png));
+    h.frame(vec![]);
+    for button in ["Usar esta capa", "Salvar"] {
+        let at = h.find(button);
+        h.click(at, PointerButton::Primary);
+    }
+    assert!(own_cover(&path).exists() && read_art(&Art::Track(path.clone())).is_some());
+    assert!(has(&h.frame(vec![]), "Capa salva no Volumen"), "sem mensagem de erro");
+    let _ = std::fs::remove_file(own_cover(&path));
+    h.app.music.lib.remove_track(id);
+}
+
+#[test]
+fn transcription_of_a_library_song_lives_only_in_the_converter() {
+    use crate::app::DownloadPhase;
+    let mut h = Harness::new();
+    let started = |h: &mut Harness| {
+        let changed = h.app.operation.lock().unwrap().phase != DownloadPhase::Idle;
+        h.app.operation.lock().unwrap().phase = DownloadPhase::Idle;
+        changed
+    };
+    h.size = vec2(1440.0, 1400.0);
+    h.app.go(Tab::Converter);
+    h.frame(vec![]);
+    let all = h.frame(vec![]);
+    assert!(has(&all, "Transcrever uma música"));
+    let at = all.iter().find(|(t, _)| t == "Transcrever").expect("botão na lista").1.center();
+    h.click(at, PointerButton::Primary);
+    assert!(started(&mut h), "pelo Converter");
+
+    // Com uma música tocando, o Converter a oferece; o player não ganha botão.
+    let ids: Vec<i64> = h.app.music.tracks.iter().map(|t| t.id).collect();
+    h.app.music.play_all(ids, "Teste");
+    h.frame(vec![]);
+    let all = h.frame(vec![]);
+    assert!(all.iter().all(|(t, _)| t != egui_phosphor::regular::ARTICLE), "botão fora do Converter");
+    let at = h.find("Transcrever a que está tocando");
+    h.click(at, PointerButton::Primary);
+    assert!(started(&mut h), "a que está tocando");
+}
+
+#[test]
+fn fullscreen_leaves_the_maximized_state_and_gives_it_back() {
+    use egui::ViewportCommand as Cmd;
+    let mut h = Harness::new();
+    let run = |h: &mut Harness, maximized: bool, on: bool| {
+        let mut input = RawInput::default();
+        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().maximized = Some(maximized);
+        let app = &mut h.app;
+        let out = h.ctx.run_ui(input, |ui| app.set_fullscreen(ui.ctx(), on));
+        let mut sent = out.viewport_output[&egui::ViewportId::ROOT].commands.clone();
+        // O egui manda outros comandos por conta própria (o do tema, no primeiro quadro).
+        sent.retain(|c| matches!(c, Cmd::Maximized(_) | Cmd::Fullscreen(_)));
+        out.drop_without_applying_deltas();
+        sent
+    };
+    assert_eq!(run(&mut h, true, true), [Cmd::Maximized(false), Cmd::Fullscreen(true)]);
+    assert_eq!(run(&mut h, false, false), [Cmd::Fullscreen(false), Cmd::Maximized(true)]);
+    assert_eq!(run(&mut h, false, true), [Cmd::Fullscreen(true)]);
+    assert_eq!(run(&mut h, false, false), [Cmd::Fullscreen(false)]);
 }
 
 /// A moldura é nossa: se um destes quebrar, a janela não fecha ou não anda.
