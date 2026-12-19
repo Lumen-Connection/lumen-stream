@@ -23,7 +23,7 @@ const ART_BOX: egui::Vec2 = vec2(70.0, 36.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skin {
-    /// Lua cheia entre nuvens, sobre ondas.
+    /// Relógio perto da meia-noite, sobre ondas.
     BlueHour,
     /// Televisão de tubo sobre chiado.
     YellowFog,
@@ -199,29 +199,34 @@ impl Skin {
         }
         match self {
             Skin::BlueHour => {
-                let light = |t: f32| mix(k.accent, Color32::WHITE, t);
-                // Halo em camadas, mais forte junto do disco.
-                for (r, alpha) in [(16.0, 0.08), (14.0, 0.14), (12.3, 0.28)] {
-                    p.circle_filled(at, r * s, k.accent.gamma_multiply(alpha));
+                let blue = mix(k.accent, Color32::WHITE, 0.12);
+                // `turn` é a fração de volta a partir das doze; `y` negativo aponta para fora.
+                let polar = |turn: f32, x: f32, y: f32| at + egui::emath::Rot2::from_angle(turn * TAU) * vec2(x, y) * s;
+                p.circle_filled(at, 14.0 * s, mix(k.bg, Color32::BLACK, 0.5));
+                p.circle_stroke(at, 14.0 * s, pen(1.3, blue));
+                p.circle_stroke(at, 9.6 * s, pen(0.9, blue));
+                for (hour, numeral) in ROMAN.into_iter().enumerate() {
+                    let turn = hour as f32 / 12.0;
+                    // Mais compridas em 12, 3, 6 e 9.
+                    let tip = if hour % 3 == 0 { -17.4 } else { -16.2 };
+                    let spike = vec![polar(turn, -1.1, -14.3), polar(turn, 0.0, tip), polar(turn, 1.1, -14.3)];
+                    p.add(Shape::convex_polygon(spike, blue, Stroke::NONE));
+                    // Numerais no anel, com o pé virado para o centro.
+                    let mut x = -numeral.chars().map(glyph_width).sum::<f32>() / 2.0;
+                    for letter in numeral.chars() {
+                        for [x0, y0, x1, y1] in glyph(letter) {
+                            p.line_segment([polar(turn, x + x0, *y0), polar(turn, x + x1, *y1)], pen(0.55, blue));
+                        }
+                        x += glyph_width(letter);
+                    }
                 }
-                p.circle(at, 10.5 * s, light(0.45), pen(1.0, light(0.8)));
-                // Mares e crateras.
-                for (x, y, r, alpha) in [
-                    (-3.5, -3.0, 3.6, 0.35),
-                    (1.0, -1.0, 2.4, 0.28),
-                    (3.5, 3.5, 2.8, 0.32),
-                    (-4.0, 4.0, 1.5, 0.40),
-                    (4.5, -4.5, 1.2, 0.40),
-                    (-0.5, 6.0, 1.0, 0.35),
-                ] {
-                    p.circle_filled(v(x, y), r * s, mix(k.accent, k.bg, 0.2).gamma_multiply(alpha));
-                }
-                p.circle_filled(v(-5.5, -1.0), 1.3 * s, light(0.9));
-                // Nuvens passando na frente.
-                for (x, y, half, tall) in [(-6.0, 5.5, 11.0, 1.9), (7.0, 2.0, 9.0, 1.3)] {
-                    let cloud = diamond(v(x, y), half * s, tall * s);
-                    p.add(Shape::convex_polygon(cloud, k.bg.gamma_multiply(0.72), Stroke::NONE));
-                }
+                // Ponteiro quase na meia-noite e o dos segundos no onze.
+                let hand = [(-0.5, 0.0), (-1.5, -6.4), (0.0, -9.6), (1.5, -6.4), (0.5, 0.0)];
+                let hand = hand.iter().map(|&(x, y)| polar(-7.0 / 360.0, x, y)).collect();
+                p.add(Shape::convex_polygon(hand, blue, Stroke::NONE));
+                let eleven = -1.0 / 12.0;
+                p.line_segment([polar(eleven, 0.0, 3.0), polar(eleven, 0.0, -9.3)], pen(0.7, blue));
+                p.circle_filled(at, 1.4 * s, blue);
             }
             Skin::YellowFog => {
                 for x in [-7.0, 7.0] {
@@ -503,6 +508,21 @@ fn diamond(c: Pos2, half_w: f32, half_h: f32) -> Vec<Pos2> {
 
 fn ring(c: Pos2, r: f32, sides: usize) -> Vec<Pos2> {
     (0..sides).map(|i| c + vec2((i as f32 / sides as f32 * TAU).cos(), (i as f32 / sides as f32 * TAU).sin()) * r).collect()
+}
+
+const ROMAN: [&str; 12] = ["XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI"];
+
+fn glyph_width(letter: char) -> f32 {
+    if letter == 'I' { 1.0 } else { 1.8 }
+}
+
+/// Traços `[x0, y0, x1, y1]` de uma letra romana no anel do relógio.
+fn glyph(letter: char) -> &'static [[f32; 4]] {
+    match letter {
+        'I' => &[[0.5, -12.9, 0.5, -10.5]],
+        'V' => &[[0.2, -12.9, 0.9, -10.5], [0.9, -10.5, 1.6, -12.9]],
+        _ => &[[0.2, -12.9, 1.6, -10.5], [1.6, -12.9, 0.2, -10.5]],
+    }
 }
 
 /// Anel em volta do viajante quando a linha está com o foco do teclado.
