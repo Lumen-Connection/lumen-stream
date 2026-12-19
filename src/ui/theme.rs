@@ -128,8 +128,8 @@ pub fn use_display_font(ctx: &egui::Context, skin: Option<Skin>) {
 }
 
 /// A fonte que a pessoa colocou na pasta do tema ou, sem ela, uma do Windows:
-/// Impact no Golpe Vermelho, Palatino no Reator, Segoe Black itálica na Hora Azul,
-/// Trebuchet na Neblina Amarela.
+/// Impact no Persona 5, Palatino no Final Fantasy VII, Segoe Black itálica no Persona 3,
+/// Trebuchet no Persona 4.
 fn display_font(skin: Skin) -> Option<Vec<u8>> {
     let system = match skin {
         Skin::Reactor => "palab.ttf",
