@@ -5,6 +5,7 @@ use egui_phosphor::regular as ic;
 
 use crate::music::covers::{Art, Covers};
 use crate::music::library::{Playlist, Track};
+use crate::ui::skins::{self, Skin};
 use crate::ui::{palettes, theme};
 
 /// Texto no idioma da interface.
@@ -248,10 +249,20 @@ pub fn grid_fit(available: f32, target: f32, gap: f32) -> (usize, f32) {
 }
 
 /// Barra fina arrastável (posição da música, volume). `value` de 0 a 1. Devolve o
-/// valor durante o arraste e se o usuário acabou de soltar.
-pub fn thin_bar(ui: &mut Ui, width: f32, value: f32, label: &str) -> (Option<f32>, bool, Rect) {
+/// valor durante o arraste e se o usuário acabou de soltar. Com `skin`, o cenário
+/// do tema desenha o rastro, a chegada e o que anda na linha.
+pub fn thin_bar(
+    ui: &mut Ui,
+    width: f32,
+    value: f32,
+    label: &str,
+    skin: Option<Skin>,
+) -> (Option<f32>, bool, Rect) {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 16.0), Sense::click_and_drag());
-    let at = |p: Pos2| ((p.x - rect.min.x) / rect.width().max(1.0)).clamp(0.0, 1.0);
+    // Numa barra curta demais o viajante não cabe: fica a linha simples.
+    let skin = skin.filter(|_| width >= 120.0);
+    let track = rect.shrink2(vec2(if skin.is_some() { skins::INSET } else { 0.0 }, 0.0));
+    let at = |p: Pos2| ((p.x - track.min.x) / track.width().max(1.0)).clamp(0.0, 1.0);
     let active = resp.is_pointer_button_down_on() || resp.dragged();
     let mut picked = None;
     if active || resp.drag_stopped() || resp.clicked() {
@@ -268,13 +279,27 @@ pub fn thin_bar(ui: &mut Ui, width: f32, value: f32, label: &str) -> (Option<f32
     let shown = picked.unwrap_or(value).clamp(0.0, 1.0);
     let hot = resp.hovered() || active || resp.has_focus();
     let h = if hot { 3.0 } else { 2.0 };
-    let line = Rect::from_center_size(rect.center(), vec2(rect.width(), h * 2.0));
-    let x = rect.min.x + rect.width() * shown;
+    let line = Rect::from_center_size(track.center(), vec2(track.width(), h * 2.0));
+    let x = track.min.x + track.width() * shown;
     let p = ui.painter();
     p.rect_filled(line, h, palettes::mix(theme::bg_card(), theme::text(), 0.18));
-    p.rect_filled(Rect::from_min_max(line.min, pos2(x, line.max.y)), h, theme::accent());
-    if hot {
-        p.circle(pos2(x, rect.center().y), 6.5, theme::text(), Stroke::new(1.0_f32, theme::bg_card()));
+    if let Some(skin) = skin {
+        let k = theme::colors();
+        let y = rect.center().y;
+        skin.paint_trail(p, line.min.x, x, y, &k);
+        skin.paint_goal(p, pos2(line.max.x, y), &k);
+        if hot {
+            p.circle_filled(pos2(x, y), 18.0, k.accent.gamma_multiply(0.22));
+        }
+        skin.paint_traveler(p, pos2(x, y), skins::SCALE, &k);
+        if resp.has_focus() {
+            skins::paint_focus(p, pos2(x, y), &k);
+        }
+    } else {
+        p.rect_filled(Rect::from_min_max(line.min, pos2(x, line.max.y)), h, theme::accent());
+        if hot {
+            p.circle(pos2(x, rect.center().y), 6.5, theme::text(), Stroke::new(1.0_f32, theme::bg_card()));
+        }
     }
     resp.widget_info(|| egui::WidgetInfo::slider(true, shown as f64, label));
     let keyboard = picked.is_some() && resp.has_focus() && !active;

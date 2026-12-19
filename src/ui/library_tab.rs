@@ -887,6 +887,14 @@ fn track_menu(app: &App, ui: &mut Ui, t: &Track, ids: Vec<i64>, playlist: Option
     act
 }
 
+/// Menu do botão direito de uma música fora das listas (os cartões do Início).
+pub fn track_context_menu(app: &mut App, r: &egui::Response, t: &Track) {
+    let menu = |ui: &mut Ui| track_menu(app, ui, t, vec![t.id], None);
+    if let Some(act) = egui::Popup::context_menu(r).show(menu).and_then(|r| r.inner) {
+        apply(app, act, &[t.id], "");
+    }
+}
+
 fn apply(app: &mut App, act: Act, ids: &[i64], name: &str) {
     let p = pt(app);
     match act {

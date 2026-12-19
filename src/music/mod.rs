@@ -10,6 +10,8 @@ pub mod legacy;
 pub mod library;
 pub mod media;
 pub mod player;
+pub mod loudness;
+pub mod sound;
 pub mod playqueue;
 pub mod scan;
 
@@ -67,6 +69,7 @@ pub struct Music {
 
     volume: f32,
     muted: bool,
+    sound: sound::Live,
     /// Sessão anterior restaurada, ainda sem som: só carrega ao dar play.
     resume_at: Option<u64>,
     counted: bool,
@@ -133,6 +136,7 @@ impl Music {
             epoch: 0,
             volume: saved.volume.clamp(0.0, 1.0),
             muted: saved.muted,
+            sound: sound::Live::default(),
             resume_at: saved.track.map(|_| saved.position_ms.max(0) as u64),
             counted: true,
             failures: 0,
@@ -202,6 +206,11 @@ impl Music {
 
     pub fn can_play(&self) -> bool {
         self.player.is_some()
+    }
+
+    /// Relê a letra na próxima vez: uma transcrição pode ter acabado de criá-la.
+    pub fn forget_lyrics(&mut self) {
+        self.lyrics = None;
     }
 
     /// Letra da música atual: `None` enquanto lê, lista vazia se não há.
@@ -336,6 +345,26 @@ impl Music {
         self.apply_volume();
     }
 
+    /// Equalizador e normalização escolhidos nas configurações.
+    pub fn set_sound(&mut self, live: sound::Live) {
+        self.sound = live;
+        if let Some(p) = &self.player {
+            p.set_sound(live);
+        }
+        self.prepare_next();
+    }
+
+    /// Mede a próxima antes da vez dela, para começar já no volume certo.
+    fn prepare_next(&self) {
+        let Some(p) = &self.player else { return };
+        if self.sound.level.is_none() {
+            return;
+        }
+        if let Some(t) = self.queue.upcoming().first().and_then(|id| self.track(*id)) {
+            p.prepare(Path::new(&t.path));
+        }
+    }
+
     fn apply_volume(&self) {
         if let Some(p) = &self.player {
             p.set_volume(if self.muted { 0.0 } else { self.volume });
@@ -357,6 +386,7 @@ impl Music {
         self.resume_at = None;
         self.counted = from_ms > COUNTS_AFTER_MS;
         p.load(Path::new(&t.path), from_ms);
+        self.prepare_next();
         if let Some(m) = &self.media {
             m.set_track(now_playing(&t));
         }
@@ -401,8 +431,9 @@ impl Music {
         if self.player.is_none() {
             if let Some(ffmpeg) = ffmpeg {
                 let wake = ctx.clone();
-                self.player =
-                    Some(Player::new(ffmpeg.to_path_buf(), move || wake.request_repaint()));
+                let player = Player::new(ffmpeg.to_path_buf(), move || wake.request_repaint());
+                player.set_sound(self.sound);
+                self.player = Some(player);
                 self.apply_volume();
             }
         }

@@ -71,6 +71,9 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     }
 
     ui.add_space(16.0);
+    song_transcript_card(app, ui);
+
+    ui.add_space(16.0);
     watermark_card(app, ui);
 
     ui.add_space(16.0);
@@ -391,6 +394,62 @@ fn extract_frames_flow(app: &mut App) {
     }));
 }
 
+/// Transcrever uma música da biblioteca: a que está tocando ou uma procurada.
+fn song_transcript_card(app: &mut App, ui: &mut egui::Ui) {
+    if app.music.tracks.is_empty() {
+        return;
+    }
+    let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
+    let say = |a: &'static str, b: &'static str| if pt { a } else { b };
+    let mut chosen = None;
+    theme::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        theme::section_label(ui, say("Transcrever uma música", "Transcribe a song"));
+        let current = app.music.current().filter(|t| !t.missing).map(|t| (t.title.clone(), t.path.clone()));
+        if let Some((title, path)) = current {
+            let label = format!("{}  {}", egui_phosphor::regular::ARTICLE, say("Transcrever a que está tocando", "Transcribe what's playing"));
+            ui.horizontal_wrapped(|ui| {
+                if ui.add(theme::accent_button(&label)).clicked() {
+                    chosen = Some(path);
+                }
+                ui.add(egui::Label::new(egui::RichText::new(title).color(theme::text_muted())).truncate());
+            });
+        }
+        let id = egui::Id::unique("transcrever-busca");
+        let mut query = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+        ui.add(
+            egui::TextEdit::singleline(&mut query)
+                .hint_text(say("Procurar na biblioteca", "Search the library"))
+                .desired_width(f32::INFINITY),
+        );
+        let needle = query.trim().to_lowercase();
+        ui.data_mut(|d| d.insert_temp(id, query));
+        let found: Vec<_> = app
+            .music
+            .tracks
+            .iter()
+            .filter(|t| !t.missing)
+            .filter(|t| t.title.to_lowercase().contains(&needle) || t.artist.to_lowercase().contains(&needle))
+            .take(5)
+            .map(|t| (t.title.clone(), t.artist.clone(), t.path.clone()))
+            .collect();
+        for (title, artist, path) in found {
+            ui.horizontal(|ui| {
+                if ui.add(theme::ghost_button(say("Transcrever", "Transcribe"))).clicked() {
+                    chosen = Some(path);
+                }
+                let line = if artist.is_empty() { title } else { format!("{title} · {artist}") };
+                ui.add(egui::Label::new(line).truncate());
+            });
+        }
+        let note = say("O texto é salvo ao lado da música (.txt e .lrc) e aparece na aba Letra.", "The text is saved next to the song (.txt and .lrc) and shows up in the Lyrics tab.");
+        ui.label(egui::RichText::new(note).color(theme::text_faint()).size(12.0));
+    });
+    if let Some(path) = chosen {
+        transcribe_file(app, path.into());
+    }
+}
+
 fn transcribe_flow(app: &mut App) {
     let Some(file) = rfd::FileDialog::new()
         .add_filter(
@@ -401,6 +460,21 @@ fn transcribe_flow(app: &mut App) {
     else {
         return;
     };
+    transcribe_file(app, file);
+}
+
+/// Gera o `.txt` ao lado do arquivo. O andamento aparece em qualquer aba.
+pub fn transcribe_file(app: &mut App, file: std::path::PathBuf) {
+    let busy = matches!(
+        app.operation.lock().unwrap().phase,
+        DownloadPhase::Fetching | DownloadPhase::Configuring | DownloadPhase::Downloading(_)
+    );
+    if busy {
+        let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
+        let msg = if pt { "Espere a tarefa em andamento terminar." } else { "Wait for the current task to finish." };
+        app.toast(msg, true);
+        return;
+    }
     let engine = app.engine.clone();
     let op_state = app.operation.clone();
     let db = crate::db::database::Database::open(&app.config.db_path());

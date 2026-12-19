@@ -69,6 +69,10 @@ pub struct App {
     pub game_sync_selected: std::collections::HashSet<i64>,
     pub orphans: Option<Vec<PathBuf>>,
     pub fullscreen: bool,
+    /// Estava maximizada ao entrar em tela cheia.
+    restore_maximized: bool,
+    /// Até quando o tamanho da janela ainda está mudando por causa da tela cheia.
+    window_settle: std::time::Instant,
     pub last_download: Option<(String, MediaType)>,
     pub pending_clear: Option<String>,
     /// Confirmação de exclusão de um item do histórico: (id, título, caminho).
@@ -345,10 +349,11 @@ impl App {
 
         // Sem conseguir abrir o banco, o resto do app ainda serve: a biblioteca
         // fica em memória e o erro vai para o log.
-        let music = crate::music::Music::new(config.db_path(), ctx).unwrap_or_else(|e| {
+        let mut music = crate::music::Music::new(config.db_path(), ctx).unwrap_or_else(|e| {
             crate::applog::error(&format!("biblioteca de música: {e}"));
             crate::music::Music::new(":memory:".into(), ctx).expect("SQLite em memória")
         });
+        music.set_sound(config.sound.live());
         if !config.music_folders.is_empty() {
             music.start_scan(config.music_folders.clone(), ctx);
         }
@@ -410,6 +415,8 @@ impl App {
             game_sync_selected: std::collections::HashSet::new(),
             orphans: None,
             fullscreen: false,
+            restore_maximized: false,
+            window_settle: std::time::Instant::now(),
             last_download: None,
             pending_clear: None,
             pending_delete: None,
@@ -470,9 +477,30 @@ impl App {
         self.player_ui.fullscreen = false;
     }
 
+    /// Tela cheia da janela. Maximizada, a janela sem moldura continua presa à área
+    /// de trabalho (o winit desconta a barra de tarefas mesmo em tela cheia) e
+    /// sobrava uma faixa preta: por isso ela deixa de ser maximizada antes e volta
+    /// depois.
     pub fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
+        use egui::ViewportCommand as Cmd;
+        if on == self.fullscreen {
+            return;
+        }
         self.fullscreen = on;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        if on {
+            self.restore_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            if self.restore_maximized {
+                ctx.send_viewport_cmd(Cmd::Maximized(false));
+            }
+            ctx.send_viewport_cmd(Cmd::Fullscreen(true));
+        } else {
+            ctx.send_viewport_cmd(Cmd::Fullscreen(false));
+            if std::mem::take(&mut self.restore_maximized) {
+                ctx.send_viewport_cmd(Cmd::Maximized(true));
+            }
+        }
+        // Na passagem a janela tem tamanhos que não são os escolhidos pela pessoa.
+        self.window_settle = std::time::Instant::now() + std::time::Duration::from_secs(1);
     }
 
     /// Liga ou desliga o servidor do celular conforme a configuração.
@@ -1006,11 +1034,35 @@ impl App {
         let saved = self.music.with_file_free(&ed.path, || {
             write_audio_tags(&ed.path, &ed.t, &ed.cover).map_err(|e| e.to_string())
         });
+        // Arquivo que não aceita capa (WebM e outros): ela fica guardada no app.
+        let own = crate::music::covers::own_cover(&ed.path);
+        let keep = |bytes: &[u8]| {
+            own.parent().map(std::fs::create_dir_all);
+            crate::paths::write_atomic(&own, bytes).is_ok()
+        };
+        let kept_here = match (&saved, &ed.cover) {
+            (Ok(()), CoverEdit::Set(_) | CoverEdit::Remove) => {
+                let _ = std::fs::remove_file(&own);
+                false
+            }
+            (Err(_), CoverEdit::Set(jpeg)) => keep(jpeg),
+            (Err(_), CoverEdit::Remove) => keep(&[]),
+            _ => false,
+        };
         // O nome vale na biblioteca mesmo quando o formato não guarda etiquetas.
         self.music.lib.update_tags(&ed.path, ed.t.title.trim(), ed.t.artist.trim(), ed.t.album.trim());
         self.music.covers.forget(&crate::music::covers::Art::Track(ed.path.clone()));
         match saved {
             Ok(()) => self.toast(if pt { "\u{e478} Música atualizada" } else { "\u{e478} Song updated" }, false),
+            Err(e) if kept_here => {
+                crate::applog::info(&format!("capa guardada no app para {}: {e}", ed.path));
+                let msg = if pt {
+                    "\u{e478} Capa salva no Volumen (este arquivo não aceita capa dentro dele)"
+                } else {
+                    "\u{e478} Cover saved in Volumen (this file can't hold one)"
+                };
+                self.toast(msg, false);
+            }
             Err(e) => {
                 crate::applog::error(&format!("editar {}: {e}", ed.path));
                 let known = self.music.by_path(&ed.path).is_some();
@@ -1202,6 +1254,7 @@ impl App {
                 let key = format!("ok:{}", p);
                 if self.last_signaled.as_deref() != Some(key.as_str()) {
                     self.last_signaled = Some(key);
+                    self.music.forget_lyrics();
                     let name = std::path::Path::new(p)
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
@@ -1624,6 +1677,11 @@ impl App {
         self.system_dark
     }
 
+    /// Cenário do tema em uso, se ele tiver um.
+    pub fn skin(&self) -> Option<crate::ui::skins::Skin> {
+        crate::ui::skins::Skin::of(self.config.active_palette(self.system_is_dark()))
+    }
+
     /// Cores que valem agora: tema escolhido, destaque do usuário e, se ligado, a
     /// cor da capa do que está tocando.
     pub fn apply_theme(&mut self, ctx: &egui::Context) {
@@ -1631,6 +1689,7 @@ impl App {
         let cover = self.cover_accent;
         let dark = self.system_dark;
         crate::ui::theme::activate(ctx, self.config.colors(dark, cover));
+        crate::ui::theme::use_display_font(ctx, self.skin());
     }
 
     /// Nova tentativa de iniciar o motor, a partir da tela de erro.
@@ -2119,6 +2178,9 @@ impl App {
     }
 
     fn persist_window_size(&mut self, ctx: &egui::Context) {
+        if self.fullscreen || std::time::Instant::now() < self.window_settle {
+            return;
+        }
         let (size, maximized) = ctx.input(|i| {
             (i.viewport().inner_rect.map(|r| r.size()), i.viewport().maximized.unwrap_or(false))
         });

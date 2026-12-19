@@ -7,6 +7,7 @@ use crate::app::App;
 use crate::config::settings::Theme;
 use crate::ui::i18n::Lang;
 use crate::ui::palettes::{self, Colors, CustomTheme, Seed};
+use crate::ui::skins::Skin;
 use crate::ui::theme;
 use crate::ui::widgets::{self, tr};
 
@@ -137,7 +138,7 @@ fn gallery(app: &mut App, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for (id, name, seed, custom) in row {
-                let r = theme_card(ui, w, name, seed, *id == active);
+                let r = theme_card(ui, w, name, seed, Skin::of(id), *id == active);
                 if r.clicked() {
                     select(app, id);
                 }
@@ -178,7 +179,14 @@ fn custom_menu(app: &mut App, ui: &mut Ui, id: &str) {
 }
 
 /// Miniatura da interface nas cores do próprio tema.
-fn theme_card(ui: &mut Ui, w: f32, name: &str, seed: &Seed, selected: bool) -> egui::Response {
+fn theme_card(
+    ui: &mut Ui,
+    w: f32,
+    name: &str,
+    seed: &Seed,
+    skin: Option<Skin>,
+    selected: bool,
+) -> egui::Response {
     let win_h = (w * 0.58).round();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, win_h + 26.0), Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -218,6 +226,9 @@ fn theme_card(ui: &mut Ui, w: f32, name: &str, seed: &Seed, selected: bool) -> e
     let line = Rect::from_min_max(pos2(x, foot.center().y - 1.5), pos2(foot.max.x - 10.0, foot.center().y + 1.5));
     fill(line, 1, k.border);
     fill(Rect::from_min_size(line.min, vec2(line.width() * 0.45, 3.0)), 1, k.accent);
+    if let Some(skin) = skin {
+        skin.paint_traveler(&p, pos2(line.min.x + line.width() * 0.45, line.center().y), 0.6, &k);
+    }
 
     let out = ui.painter();
     let stroke = if selected {

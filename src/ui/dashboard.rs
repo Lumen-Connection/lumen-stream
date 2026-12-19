@@ -15,6 +15,8 @@ pub fn render(app: &mut App, root: &mut egui::Ui) {
     app.backdrop = app.config.art_background
         && !app.config.high_contrast
         && crate::ui::player_ui::paint_backdrop(app, root, full, 0.82);
+    let own_image = crate::ui::player_ui::paint_scene(app, root, full);
+    app.backdrop |= own_image;
 
     crate::ui::player_ui::render_bar(app, root);
     // Antes da faixa do topo: assim as laterais vão até a borda de cima da janela.

@@ -75,6 +75,19 @@ pub fn cover_jpeg(image: &std::path::Path) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Recorta o quadrado escolhido no enquadramento, em pixels da imagem preparada
+/// por [`cover_jpeg`].
+pub fn frame_cover(jpeg: &[u8], x: u32, y: u32, side: u32) -> Option<Vec<u8>> {
+    use image::codecs::jpeg::JpegEncoder;
+    let img = image::load_from_memory(jpeg).ok()?;
+    let side = side.clamp(1, img.width().min(img.height()));
+    let (x, y) = (x.min(img.width() - side), y.min(img.height() - side));
+    let part = img.crop_imm(x, y, side, side).to_rgb8();
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, 90).encode_image(&part).ok()?;
+    Some(out)
+}
+
 const APE_FRONT: &str = "Cover Art (Front)";
 
 /// A etiqueta APE inteira, nos formatos que a usam como principal.

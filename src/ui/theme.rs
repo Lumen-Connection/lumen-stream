@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use egui::{Color32, CornerRadius, FontFamily, FontId, RichText, Stroke};
 
 use crate::ui::palettes::{self, Colors};
+use crate::ui::skins::{self, Skin};
 
 static COMPACT: AtomicBool = AtomicBool::new(false);
 /// Cores em uso. Trocadas inteiras por `activate`, então um frame nunca mistura
@@ -106,6 +107,44 @@ pub fn title(s: impl Into<String>, size: f32) -> RichText {
 /// `"⟨ícone⟩  Texto"` funciona em qualquer rótulo. Outros alfabetos vêm do
 /// provedor de fontes do sistema (feature `system_fonts` do eframe).
 pub fn install_fonts(ctx: &egui::Context) {
+    set_fonts(ctx, None);
+}
+
+const DISPLAY: &str = "fonte-do-tema";
+
+/// Cenário cuja fonte de título está em uso.
+fn display_skin(ctx: &egui::Context) -> Option<Skin> {
+    ctx.data(|d| d.get_temp::<Option<Skin>>(egui::Id::unique(DISPLAY))).flatten()
+}
+
+/// Troca a fonte dos títulos e botões conforme o cenário; relê os arquivos
+/// apenas quando isso muda.
+pub fn use_display_font(ctx: &egui::Context, skin: Option<Skin>) {
+    if display_skin(ctx) == skin {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(DISPLAY), skin));
+    set_fonts(ctx, skin);
+}
+
+/// A fonte que a pessoa colocou na pasta do tema ou, sem ela, uma do Windows:
+/// Impact no Persona 5, Palatino no Final Fantasy VII, Segoe Black itálica no Persona 3,
+/// Trebuchet no Persona 4.
+fn display_font(skin: Skin) -> Option<Vec<u8>> {
+    let system = match skin {
+        Skin::Reactor => "palab.ttf",
+        Skin::BlueHour => "seguibli.ttf",
+        Skin::YellowFog => "trebucbd.ttf",
+        Skin::RedHeist => "impact.ttf",
+    };
+    [skin.user_file("ttf"), skin.user_file("otf"), format!("C:/Windows/Fonts/{system}").into()]
+        .into_iter()
+        .filter_map(|path| std::fs::read(path).ok())
+        // O egui encerra o app com um arquivo que não é fonte.
+        .find(|b| [&[0, 1, 0, 0][..], b"OTTO", b"true", b"ttcf"].iter().any(|m| b.starts_with(m)))
+}
+
+fn set_fonts(ctx: &egui::Context, skin: Option<Skin>) {
     let mut fonts = egui::FontDefinitions::default();
     let mut add = |name: &str, path: &str| -> bool {
         let Ok(bytes) = std::fs::read(path) else {
@@ -132,6 +171,15 @@ pub fn install_fonts(ctx: &egui::Context) {
     let mut bold_stack = fonts.families[&FontFamily::Proportional].clone();
     if semibold {
         bold_stack.insert(0, "segoe-bold".into());
+    }
+    if let Some(bytes) = skin.and_then(display_font) {
+        let mut data = egui::FontData::from_owned(bytes);
+        // A Palatino assenta alto na linha; sem isto o rótulo dos botões sobe.
+        if skin == Some(Skin::Reactor) {
+            data.tweak.y_offset_factor = 0.18;
+        }
+        fonts.font_data.insert(DISPLAY.into(), Arc::new(data));
+        bold_stack.insert(0, DISPLAY.into());
     }
     fonts.families.insert(bold(), bold_stack);
 
@@ -236,7 +284,16 @@ pub fn is_narrow(ui: &egui::Ui) -> bool {
 /// título simplesmente saía pela borda direita e era cortado.
 pub fn page_header(ui: &mut egui::Ui, heading: &str, subtitle: &str) {
     let size = if is_narrow(ui) { 22.0 } else { 30.0 };
-    ui.add(egui::Label::new(title(heading, size)).wrap());
+    let drawn = match display_skin(ui.ctx()) {
+        Some(Skin::RedHeist) => skins::cutout_heading(ui, heading, size, &colors()),
+        Some(Skin::Reactor) => skins::serif_heading(ui, heading, size, &colors()),
+        Some(Skin::BlueHour) => skins::slant_heading(ui, heading, size, &colors()),
+        Some(Skin::YellowFog) => skins::banner_heading(ui, heading, size, &colors()),
+        _ => false,
+    };
+    if !drawn {
+        ui.add(egui::Label::new(title(heading, size)).wrap());
+    }
     if !subtitle.is_empty() {
         ui.add_space(-4.0);
         ui.add(egui::Label::new(RichText::new(subtitle).color(text_muted()).size(14.0)).wrap());

@@ -3,6 +3,19 @@ use std::path::{Path, PathBuf};
 use super::fs_utils::{find_named, find_output};
 use super::DownloadEngine;
 
+/// Programa do Whisper para Windows, numa versão fixa. As versões numeradas
+/// (v1.9.x) saem sem os programas prontos, então "a mais recente" dá 404.
+#[cfg(windows)]
+const WHISPER_ZIP: &str = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
+/// SHA-256 publicado desse arquivo: nada é executado sem conferir.
+#[cfg(windows)]
+const WHISPER_ZIP_SHA256: &str = "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b";
+
+fn matches_sha256(bytes: &[u8], hex: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>() == hex
+}
+
 impl DownloadEngine {
     pub async fn transcribe(
         &self,
@@ -60,6 +73,11 @@ impl DownloadEngine {
         if translate {
             cmd.arg("-tr");
         }
+        // O `.lrc` traz o tempo de cada linha, e a aba Letra acompanha a música.
+        // Um que já exista (letra baixada ou feita à mão) não é sobrescrito.
+        if !folder.join(format!("{stem}.lrc")).exists() {
+            cmd.arg("-olrc");
+        }
         #[cfg(windows)]
         cmd.creation_flags(0x08000000);
 
@@ -101,8 +119,10 @@ impl DownloadEngine {
             #[cfg(windows)]
             {
                 crate::applog::info("baixando whisper.cpp (binário)");
-                let url = "https://github.com/ggerganov/whisper.cpp/releases/latest/download/whisper-bin-x64.zip";
-                let bytes = reqwest::get(url).await?.error_for_status()?.bytes().await?;
+                let bytes = reqwest::get(WHISPER_ZIP).await?.error_for_status()?.bytes().await?;
+                if !matches_sha256(&bytes, WHISPER_ZIP_SHA256) {
+                    return Err("o download do Whisper veio diferente do esperado e foi descartado.".into());
+                }
                 let dir2 = dir.clone();
                 tokio::task::spawn_blocking(move || -> Result<(), String> {
                     let reader = std::io::Cursor::new(bytes.as_ref());
@@ -171,4 +191,16 @@ pub(super) fn find_whisper_exe(dir: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_is_only_accepted_with_the_published_checksum() {
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(matches_sha256(b"abc", abc));
+        assert!(!matches_sha256(b"abd", abc));
+    }
 }

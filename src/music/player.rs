@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Source};
 
+use super::loudness::{self, Slot};
+use super::sound::{Live, Processor};
+
 const RATE: u32 = 48_000;
 const CHANNELS: u16 = 2;
 /// Quadros por bloco lido do ffmpeg (~43 ms) e blocos guardados (~1,4 s).
@@ -26,6 +29,8 @@ const CHUNKS: usize = 32;
 /// Pausado por mais que isto, o dispositivo é solto: um fluxo de áudio aberto
 /// impede o Windows de suspender o computador.
 const RELEASE_AFTER: Duration = Duration::from_secs(20);
+/// Quanto a música espera pela medida de volume antes de tocar sem ela.
+const WAIT_LOUDNESS: Duration = Duration::from_millis(2500);
 
 enum Cmd {
     Load { path: PathBuf, from_ms: u64 },
@@ -34,6 +39,10 @@ enum Cmd {
     Seek(u64),
     Volume(f32),
     Stop,
+    /// Os controles de som mudaram.
+    Sound,
+    /// Próxima da fila: medir antes de chegar a vez dela.
+    Prepare(PathBuf),
 }
 
 #[derive(Debug, PartialEq)]
@@ -50,6 +59,7 @@ struct Shared {
     start_ms: AtomicU64,
     samples: Mutex<Arc<AtomicU64>>,
     events: Mutex<VecDeque<Event>>,
+    sound: Mutex<Live>,
 }
 
 pub struct Player {
@@ -62,9 +72,14 @@ impl Player {
     pub fn new(ffmpeg: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
         let (tx, rx) = channel();
         let shared = Arc::new(Shared::default());
+        let worker_ffmpeg = ffmpeg.clone();
         let worker = Worker {
             ffmpeg,
             shared: shared.clone(),
+            loudness: loudness::Store::new(
+                worker_ffmpeg,
+                crate::paths::data_dir().join("loudness.json"),
+            ),
             wake: Box::new(wake),
             out: None,
             lost: Arc::default(),
@@ -105,6 +120,16 @@ impl Player {
     pub fn set_volume(&self, v: f32) {
         let v = v.clamp(0.0, 1.0);
         self.send(Cmd::Volume(v * v));
+    }
+
+    /// Equalizador e normalização; valem na hora, inclusive na música tocando.
+    pub fn set_sound(&self, live: Live) {
+        *self.shared.sound.lock().unwrap() = live;
+        self.send(Cmd::Sound);
+    }
+
+    pub fn prepare(&self, path: &Path) {
+        self.send(Cmd::Prepare(path.to_path_buf()));
     }
 
     pub fn stop(&self) {
@@ -167,6 +192,7 @@ struct Current {
 struct Worker {
     ffmpeg: PathBuf,
     shared: Arc<Shared>,
+    loudness: Arc<loudness::Store>,
     wake: Box<dyn Fn() + Send>,
     out: Option<Output>,
     lost: Arc<AtomicBool>,
@@ -239,6 +265,18 @@ impl Worker {
                 self.drop_source();
                 self.current = None;
             }
+            Cmd::Sound => {
+                if let Some(path) = self.current.as_ref().map(|c| c.path.clone()) {
+                    self.measure(&path);
+                }
+            }
+            Cmd::Prepare(path) => self.measure(&path),
+        }
+    }
+
+    fn measure(&self, path: &Path) {
+        if self.shared.sound.lock().unwrap().level.is_some() {
+            self.loudness.measure(path);
         }
     }
 
@@ -266,10 +304,12 @@ impl Worker {
             }
         }
         let clock = self.shared.restart_clock(from_ms);
-        let source = match FfmpegSource::spawn(&self.ffmpeg, &path, from_ms, clock) {
+        self.measure(&path);
+        let mut source = match FfmpegSource::spawn(&self.ffmpeg, &path, from_ms, clock) {
             Ok(s) => s,
             Err(e) => return self.fail(format!("ffmpeg: {e}")),
         };
+        source.shape = Some(Shaping::new(self.shared.clone(), self.loudness.slot(&path)));
         self.current =
             Some(Current { path, done: source.done.clone(), error: source.error.clone() });
         let out = self.out.as_mut().expect("dispositivo aberto acima");
@@ -339,6 +379,38 @@ fn open_device(lost: Arc<AtomicBool>) -> Result<MixerDeviceSink, String> {
     Ok(device)
 }
 
+/// O que os controles de som fazem com uma música.
+struct Shaping {
+    shared: Arc<Shared>,
+    loudness: Slot,
+    processor: Processor,
+    born: Instant,
+    started: bool,
+}
+
+impl Shaping {
+    fn new(shared: Arc<Shared>, loudness: Slot) -> Self {
+        let processor = Processor::new(RATE as f32);
+        Shaping { shared, loudness, processor, born: Instant::now(), started: false }
+    }
+
+    /// Segurar o começo um instante é melhor que tocar alto e abaixar no meio.
+    fn waiting(&self) -> bool {
+        !self.started
+            && self.shared.sound.lock().unwrap().level.is_some()
+            && self.loudness.value.get().is_none()
+            && self.born.elapsed() < WAIT_LOUDNESS
+    }
+
+    fn apply(&mut self, chunk: &mut [f32]) {
+        self.started = true;
+        let live = *self.shared.sound.lock().unwrap();
+        let measured = self.loudness.value.get().copied().flatten();
+        let gain = live.level.zip(measured).map_or(0.0, |(level, l)| level.gain_db(l));
+        self.processor.process(chunk, live.eq, gain);
+    }
+}
+
 /// Fonte de áudio que lê o PCM do ffmpeg. `next()` roda na thread do dispositivo
 /// e por isso nunca espera: sem dados prontos, devolve silêncio.
 struct FfmpegSource {
@@ -348,6 +420,7 @@ struct FfmpegSource {
     clock: Arc<AtomicU64>,
     done: Arc<AtomicBool>,
     error: Arc<Mutex<Option<String>>>,
+    shape: Option<Shaping>,
 }
 
 impl FfmpegSource {
@@ -386,6 +459,7 @@ impl FfmpegSource {
             clock,
             done: Arc::default(),
             error,
+            shape: None,
         })
     }
 }
@@ -450,8 +524,16 @@ impl Iterator for FfmpegSource {
             self.clock.fetch_add(1, Ordering::Relaxed);
             return Some(s);
         }
-        match self.rx.try_recv() {
-            Ok(chunk) => {
+        let received = if self.shape.as_ref().is_some_and(Shaping::waiting) {
+            Err(TryRecvError::Empty)
+        } else {
+            self.rx.try_recv()
+        };
+        match received {
+            Ok(mut chunk) => {
+                if let Some(shape) = self.shape.as_mut() {
+                    shape.apply(&mut chunk);
+                }
                 self.buf = chunk.into_iter();
                 self.next()
             }
@@ -495,6 +577,7 @@ mod tests {
             clock: Arc::default(),
             done: Arc::default(),
             error: Arc::default(),
+            shape: None,
         }
     }
 
@@ -549,5 +632,51 @@ mod tests {
         std::fs::write(&junk, "isto não é áudio").unwrap();
         let (n, err) = count(&junk, 0);
         assert!(n == 0 && err.is_some());
+    }
+
+    /// O caminho inteiro com ffmpeg de verdade: medir, segurar o começo,
+    /// normalizar e equalizar. `cargo test -- --ignored shapes`.
+    #[test]
+    #[ignore]
+    fn shapes_what_ffmpeg_decodes() {
+        use crate::music::sound::{BANDS, Level};
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("a.wav");
+        let ok = Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=60:duration=2"])
+            .args(["-af", "volume=2", "-ac", "2"])
+            .arg(&wav)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let store = loudness::Store::new("ffmpeg".into(), dir.path().join("l.json"));
+        let peak = |live: Live| {
+            let shared = Arc::new(Shared::default());
+            *shared.sound.lock().unwrap() = live;
+            if live.level.is_some() {
+                store.measure(&wav);
+            }
+            let mut s = FfmpegSource::spawn(Path::new("ffmpeg"), &wav, 0, Arc::default()).unwrap();
+            s.shape = Some(Shaping::new(shared, store.slot(&wav)));
+            let mut heard = Vec::new();
+            while let Some(v) = s.next() {
+                heard.push(v);
+            }
+            // O silêncio de espera fica de fora: interessa o meio do tom.
+            let sound: Vec<f32> = heard.into_iter().skip_while(|v| *v == 0.0).collect();
+            sound[sound.len() / 2..].iter().fold(0.0f32, |m, v| m.max(v.abs()))
+        };
+        let plain = peak(Live::default());
+        let mut eq = [0.0; BANDS];
+        eq[0] = -12.0;
+        let cut = peak(Live { eq: Some(eq), level: None });
+        assert!(cut < plain * 0.45 && cut > plain * 0.15, "{plain} -> {cut}");
+        let quiet = peak(Live { eq: None, level: Some(Level::Quiet) });
+        let loud = peak(Live { eq: None, level: Some(Level::Loud) });
+        let l = store.slot(&wav).value.wait().expect("mediu");
+        let expected = |level: Level| plain * 10f32.powf(level.gain_db(l) / 20.0);
+        assert!((quiet - expected(Level::Quiet)).abs() < 0.01, "{quiet} {l:?}");
+        assert!((loud - expected(Level::Loud).min(0.99)).abs() < 0.02, "{loud} {l:?}");
+        assert!(loud > quiet * 1.5);
     }
 }

@@ -5,6 +5,7 @@ use egui_phosphor::regular as ic;
 
 use crate::app::{App, MediaType, Tab};
 use crate::db::database::HistoryEntry;
+use crate::music::library::Track;
 use crate::ui::i18n::Lang;
 use crate::ui::widgets::{self, CoverRef, tr};
 use crate::ui::{library_tab, palettes, theme};
@@ -119,6 +120,10 @@ fn hero(app: &mut App, ctx: &egui::Context, ui: &mut Ui, pt: bool) {
         }
         if theme::icon_button(ui, ic::HEART, 21.0, t.liked, tr(pt, "Curtir", "Like")).clicked() {
             app.music.toggle_like(t.id);
+        }
+        let edit = tr(pt, "Editar música e capa", "Edit song and cover");
+        if !t.missing && theme::icon_button(ui, ic::PENCIL_SIMPLE, 20.0, false, edit).clicked() {
+            app.open_tag_editor(t.path.clone());
         }
         if playing && theme::icon_button(ui, ic::ARROWS_OUT_SIMPLE, 20.0, false, tr(pt, "Abrir em tela cheia", "Open full screen")).clicked() {
             app.player_ui.fullscreen = true;
@@ -252,7 +257,10 @@ fn added_shelf(app: &mut App, ui: &mut Ui, title: &str, pt: bool) {
             let single = ids.len() == 1;
             let name = if single { &t.title } else { &album };
             let c = widgets::cover_card(ui, &mut app.music.covers, w, &CoverRef::track(&t), name, widgets::artist_label(&t, pt));
-            if c.play || (c.open && single) {
+            let edit = single && song_actions(app, ui, &c, &t, pt);
+            if edit {
+                app.open_tag_editor(t.path.clone());
+            } else if c.play || (c.open && single) {
                 app.music.play_all(ids, name);
             } else if c.open {
                 library_tab::open_group(app, library_tab::View::Albums, album);
@@ -271,11 +279,32 @@ fn track_shelf(app: &mut App, ui: &mut Ui, title: &str, ids: &[i64], pt: bool) {
         for id in ids.iter().take(cols) {
             let Some(t) = app.music.track(*id).cloned() else { continue };
             let c = widgets::cover_card(ui, &mut app.music.covers, w, &CoverRef::track(&t), &t.title, widgets::artist_label(&t, pt));
-            if c.open || c.play {
+            if song_actions(app, ui, &c, &t, pt) {
+                app.open_tag_editor(t.path.clone());
+            } else if c.open || c.play {
                 app.music.play(*id, ids.to_vec(), title);
             }
         }
     });
+}
+
+/// O que dá para fazer com uma música direto no cartão: o menu do botão direito
+/// e, ao passar o mouse, o lápis no canto da capa. Devolve se o lápis foi clicado.
+fn song_actions(app: &mut App, ui: &mut Ui, card: &widgets::CardClick, t: &Track, pt: bool) -> bool {
+    let Some(r) = &card.response else { return false };
+    library_tab::track_context_menu(app, r, t);
+    if t.missing || !(r.contains_pointer() || r.has_focus()) {
+        return false;
+    }
+    // A capa fica a 8 px das bordas do cartão.
+    let at = Rect::from_center_size(pos2(r.rect.max.x - 28.0, r.rect.min.y + 28.0), vec2(32.0, 32.0));
+    let tip = tr(pt, "Editar música e capa", "Edit song and cover");
+    let b = ui.interact(at, r.id.with("editar"), Sense::click());
+    let fill = Color32::from_black_alpha(if b.hovered() { 220 } else { 170 });
+    ui.painter().circle_filled(at.center(), 16.0, fill);
+    ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, ic::PENCIL_SIMPLE, egui::FontId::proportional(17.0), Color32::WHITE);
+    b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    b.on_hover_text(tip).clicked()
 }
 
 fn shortcuts(app: &mut App, ui: &mut Ui, s: &crate::ui::i18n::Strings, pt: bool) {
