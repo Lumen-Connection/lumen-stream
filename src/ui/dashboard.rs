@@ -68,6 +68,7 @@ fn render_overlays(app: &mut App, ctx: &egui::Context) {
     render_qr_window(app, ctx);
     render_command_palette(app, ctx);
     crate::ui::tag_editor::render(app, ctx);
+    crate::ui::lrc_editor::render(app, ctx);
     render_tags_dialog(app, ctx);
     render_confirm_clear(app, ctx);
     render_confirm_delete(app, ctx);

@@ -26,6 +26,7 @@ pub mod player_ui;
 pub mod sidebar;
 pub mod skins;
 pub mod sound_card;
+pub mod lrc_editor;
 pub mod tag_editor;
 pub mod widgets;
 #[cfg(test)]
