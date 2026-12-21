@@ -59,6 +59,11 @@ pub struct App {
     pub qr_window: Option<(String, egui::TextureHandle)>,
     pub pdf_reorder: Option<(PathBuf, String)>,
     pub tag_editor: Option<TagEditState>,
+    /// LRC gerado, em revisão antes de virar o `.lrc` da música.
+    pub lrc_draft: Option<crate::ui::lrc_editor::LrcDraft>,
+    pub lrc_incoming: crate::ui::lrc_editor::Incoming,
+    /// Letra colada no Converter para sincronizar com a transcrição.
+    pub pasted_lyrics: String,
     bpm_result: Arc<Mutex<Option<u32>>>,
     pub history_fav_only: bool,
     pub history_tag_edit: Option<(i64, String)>,
@@ -406,6 +411,9 @@ impl App {
             connection_texture: None,
             pdf_reorder: None,
             tag_editor: None,
+            lrc_draft: None,
+            lrc_incoming: Arc::default(),
+            pasted_lyrics: String::new(),
             bpm_result: Arc::new(Mutex::new(None)),
             history_fav_only: false,
             history_tag_edit: None,

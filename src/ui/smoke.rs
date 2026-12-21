@@ -411,6 +411,25 @@ fn transcription_of_a_library_song_lives_only_in_the_converter() {
 }
 
 #[test]
+fn reviewed_lrc_is_saved_beside_the_song_only_on_confirm() {
+    let mut h = Harness::new();
+    h.size = vec2(1440.0, 1000.0);
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("musica.mp3");
+    std::fs::write(&song, b"x").unwrap();
+    h.app.lrc_draft = Some(super::lrc_editor::LrcDraft { song: song.clone(), text: "[00:01.00]oi".into() });
+    h.frame(vec![]);
+    assert!(has(&h.frame(vec![]), "Revisar a letra sincronizada"));
+    assert!(!song.with_extension("lrc").exists(), "nada gravado antes de confirmar");
+    h.app.lrc_draft.as_mut().unwrap().text = "[00:02.00]corrigido".into();
+    let at = h.find("Salvar na música");
+    h.click(at, PointerButton::Primary);
+    h.frame(vec![]);
+    assert!(h.app.lrc_draft.is_none());
+    assert_eq!(std::fs::read_to_string(song.with_extension("lrc")).unwrap(), "[00:02.00]corrigido\n");
+}
+
+#[test]
 fn fullscreen_leaves_the_maximized_state_and_gives_it_back() {
     use egui::ViewportCommand as Cmd;
     let mut h = Harness::new();

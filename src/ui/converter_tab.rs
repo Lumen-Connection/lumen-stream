@@ -442,11 +442,24 @@ fn song_transcript_card(app: &mut App, ui: &mut egui::Ui) {
                 ui.add(egui::Label::new(line).truncate());
             });
         }
-        let note = say("O texto é salvo ao lado da música (.txt e .lrc) e aparece na aba Letra.", "The text is saved next to the song (.txt and .lrc) and shows up in the Lyrics tab.");
+        let st = crate::ui::i18n::s(app.config.lang);
+        egui::CollapsingHeader::new(st.lrc_paste_toggle)
+            .id_salt("letra-colada")
+            .default_open(!app.pasted_lyrics.trim().is_empty())
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut app.pasted_lyrics)
+                        .hint_text(st.lrc_paste_hint)
+                        .desired_rows(6)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.label(egui::RichText::new(st.lrc_paste_note).color(theme::text_faint()).size(12.0));
+            });
+        let note = say("A letra sincronizada (.lrc) aparece para você revisar; só ao salvar ela vai para a música e para a aba Letra.", "The synced lyrics (.lrc) open for you to review; only when you save do they go to the song and the Lyrics tab.");
         ui.label(egui::RichText::new(note).color(theme::text_faint()).size(12.0));
     });
     if let Some(path) = chosen {
-        transcribe_file(app, path.into());
+        transcribe_song(app, path.into());
     }
 }
 
@@ -461,6 +474,49 @@ fn transcribe_flow(app: &mut App) {
         return;
     };
     transcribe_file(app, file);
+}
+
+/// Transcreve uma música e abre o LRC para revisão (com a letra colada, se houver).
+/// Nada é gravado ao lado da música até o usuário salvar.
+pub fn transcribe_song(app: &mut App, file: std::path::PathBuf) {
+    let busy = matches!(
+        app.operation.lock().unwrap().phase,
+        DownloadPhase::Fetching | DownloadPhase::Configuring | DownloadPhase::Downloading(_)
+    );
+    if busy {
+        let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
+        let msg = if pt { "Espere a tarefa em andamento terminar." } else { "Wait for the current task to finish." };
+        app.toast(msg, true);
+        return;
+    }
+    let engine = app.engine.clone();
+    let op_state = app.operation.clone();
+    let incoming = app.lrc_incoming.clone();
+    let translate = app.config.transcribe_translate;
+    let pasted = app.pasted_lyrics.clone();
+    {
+        let mut op = op_state.lock().unwrap();
+        op.phase = DownloadPhase::Downloading("Transcrevendo (Whisper)...".to_string());
+        op.progress = None;
+    }
+    app.download_task = Some(tokio::spawn(async move {
+        let Some(eng) = engine else {
+            op_state.lock().unwrap().phase = DownloadPhase::Failed("Engine não inicializado".to_string());
+            return;
+        };
+        match eng.transcribe_lrc(&file.to_string_lossy(), "", translate).await {
+            Ok(heard) => {
+                let text = if pasted.trim().is_empty() {
+                    heard.trim().to_string()
+                } else {
+                    crate::music::lrc::lrc_from_lyrics(&pasted, &heard)
+                };
+                *incoming.lock().unwrap() = Some(Ok(crate::ui::lrc_editor::LrcDraft { song: file, text }));
+                op_state.lock().unwrap().phase = DownloadPhase::Idle;
+            }
+            Err(e) => op_state.lock().unwrap().phase = DownloadPhase::Failed(e.to_string()),
+        }
+    }));
 }
 
 /// Gera o `.txt` ao lado do arquivo. O andamento aparece em qualquer aba.

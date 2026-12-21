@@ -23,6 +23,60 @@ impl DownloadEngine {
         lang: &str,
         translate: bool,
     ) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let input_path = PathBuf::from(input);
+        let folder = input_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let stem = input_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "audio".to_string());
+        // O `.lrc` traz o tempo de cada linha, e a aba Letra acompanha a música.
+        // Um que já exista (letra baixada ou feita à mão) não é sobrescrito.
+        let want_lrc = !folder.join(format!("{stem}.lrc")).exists();
+        self.run_whisper(input, lang, translate, &stem, want_lrc).await?;
+
+        let out = folder.join(format!("{}.txt", stem));
+        if out.exists() {
+            Ok(out)
+        } else {
+            find_output(&folder, &stem).ok_or_else(|| "Transcrição não encontrada.".into())
+        }
+    }
+
+    /// Transcreve e devolve o LRC (com tempos) sem gravar nada ao lado da música:
+    /// quem decide o que fica é o usuário, depois de revisar.
+    pub async fn transcribe_lrc(
+        &self,
+        input: &str,
+        lang: &str,
+        translate: bool,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let folder = PathBuf::from(input)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let draft = format!(".volumen-rascunho-{}", std::process::id());
+        let result = self.run_whisper(input, lang, translate, &draft, true).await;
+        let lrc_path = folder.join(format!("{draft}.lrc"));
+        let text = std::fs::read_to_string(&lrc_path);
+        for ext in ["lrc", "txt"] {
+            let _ = std::fs::remove_file(folder.join(format!("{draft}.{ext}")));
+        }
+        result?;
+        text.map_err(|_| "O Whisper não gerou a transcrição com tempos.".into())
+    }
+
+    /// Roda o Whisper gravando `<pasta do áudio>/<out_name>.txt` (e `.lrc`, se pedido).
+    async fn run_whisper(
+        &self,
+        input: &str,
+        lang: &str,
+        translate: bool,
+        out_name: &str,
+        want_lrc: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let (exe, model) = self.ensure_whisper().await?;
 
         let input_path = PathBuf::from(input);
@@ -56,7 +110,7 @@ impl DownloadEngine {
             return Err(format!("ffmpeg falhou ao preparar o áudio: {}", last).into());
         }
 
-        let out_base = folder.join(&stem);
+        let out_base = folder.join(out_name);
         let mut cmd = tokio::process::Command::new(&exe);
         if let Some(exe_dir) = exe.parent() {
             cmd.current_dir(exe_dir);
@@ -73,9 +127,7 @@ impl DownloadEngine {
         if translate {
             cmd.arg("-tr");
         }
-        // O `.lrc` traz o tempo de cada linha, e a aba Letra acompanha a música.
-        // Um que já exista (letra baixada ou feita à mão) não é sobrescrito.
-        if !folder.join(format!("{stem}.lrc")).exists() {
+        if want_lrc {
             cmd.arg("-olrc");
         }
         #[cfg(windows)]
@@ -101,13 +153,7 @@ impl DownloadEngine {
             crate::applog::error(&format!("whisper falhou: {}", last));
             return Err(format!("Whisper falhou: {}", last).into());
         }
-
-        let out = folder.join(format!("{}.txt", stem));
-        if out.exists() {
-            Ok(out)
-        } else {
-            find_output(&folder, &stem).ok_or_else(|| "Transcrição não encontrada.".into())
-        }
+        Ok(())
     }
 
     async fn ensure_whisper(&self) -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {

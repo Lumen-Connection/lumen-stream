@@ -8,6 +8,7 @@ pub mod covers;
 pub mod import;
 pub mod legacy;
 pub mod library;
+pub mod lrc;
 pub mod media;
 pub mod player;
 pub mod loudness;
