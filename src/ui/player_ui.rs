@@ -6,8 +6,10 @@ use egui::{Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText,
 use egui_phosphor::regular as ic;
 
 use crate::app::{App, Tab};
+use crate::music::clip::ClipVideo;
 use crate::music::playqueue::Repeat;
 use crate::music::scan::LyricLine;
+use crate::ui::clip_finder;
 use crate::ui::i18n::Lang;
 use crate::ui::library_tab::{View, menu_item, open_group};
 use crate::ui::theme;
@@ -27,6 +29,30 @@ pub struct PlayerUi {
     drag: Option<(usize, usize)>,
     /// Linha da letra que já está centralizada, para não brigar com a rolagem.
     lyric_line: Option<(i64, usize)>,
+    /// Imagem do clipe. Só existe enquanto a tela cheia o mostra.
+    clip: Option<Screen>,
+}
+
+struct Screen {
+    video: ClipVideo,
+    texture: Option<egui::TextureHandle>,
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let s = self.video.stats;
+        crate::applog::info(&format!(
+            "clipe: {} quadros mostrados, {} pulados, {} recomeços",
+            s.shown, s.skipped, s.restarts
+        ));
+    }
+}
+
+impl PlayerUi {
+    /// Fora da tela cheia o som segue, mas ninguém vê o vídeo: não o decodifica.
+    pub fn stop_clip_video(&mut self) {
+        self.clip = None;
+    }
 }
 
 fn pt(app: &App) -> bool {
@@ -494,7 +520,8 @@ fn lyrics_view(app: &mut App, ui: &mut Ui, size: f32) {
         return;
     }
     let track = app.music.queue.current.unwrap_or_default();
-    let now = current_line(&lines, app.music.position_ms());
+    let song = app.music.song_position_ms();
+    let now = song.and_then(|ms| current_line(&lines, ms));
     let mut seek = None;
     egui::ScrollArea::vertical().id_salt(("letra", track)).auto_shrink(false).show(ui, |ui| {
         ui.add_space(8.0);
@@ -509,7 +536,7 @@ fn lyrics_view(app: &mut App, ui: &mut Ui, size: f32) {
                 None => (theme::text(), FontId::proportional(size)),
             };
             let label = egui::Label::new(RichText::new(&l.text).font(font).color(color)).wrap();
-            let r = ui.add(if l.at_ms.is_some() { label.sense(Sense::click()) } else { label });
+            let r = ui.add(if l.at_ms.is_some() && song.is_some() { label.sense(Sense::click()) } else { label });
             if let (true, Some(t)) = (r.clicked(), l.at_ms) {
                 seek = Some(t.max(0) as u64);
             }
@@ -589,10 +616,14 @@ pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
                 app.config.vinyl = !vinyl;
                 app.config.save();
             }
+            ui.add_space(6.0);
+            clip_switch(app, ui);
         });
 
         let body = Rect::from_min_max(full.min + vec2(40.0, 62.0), full.max - vec2(40.0, 24.0));
-        let side_by_side = body.width() > 820.0;
+        // O clipe usa a largura toda.
+        let showing = app.music.clip().is_some();
+        let side_by_side = body.width() > 820.0 && !showing;
         let gap = 48.0;
         let left = if side_by_side {
             Rect::from_min_size(body.min, vec2((body.width() - gap) * 0.54, body.height()))
@@ -611,10 +642,17 @@ pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
         let block = side + controls;
         let y = left.min.y + ((left.height() - block) / 2.0).max(0.0);
         let art = Rect::from_min_size(pos2(left.center().x - side / 2.0, y), Vec2::splat(side));
-        big_cover(app, ui, art, &t);
-
-        let w = side.clamp(300.0_f32.min(left.width()), left.width());
-        let below = Rect::from_min_size(pos2(left.center().x - w / 2.0, art.max.y + 22.0), vec2(w, controls - 22.0));
+        let (w, bottom) = if showing {
+            let h = (left.height() - controls).max(90.0);
+            let area = Rect::from_min_size(left.min, vec2(left.width(), h));
+            clip_view(app, ui, area);
+            (left.width().min(760.0), area.max.y)
+        } else {
+            app.player_ui.stop_clip_video();
+            big_cover(app, ui, art, &t);
+            (side.clamp(300.0_f32.min(left.width()), left.width()), art.max.y)
+        };
+        let below = Rect::from_min_size(pos2(left.center().x - w / 2.0, bottom + 22.0), vec2(w, controls - 22.0));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(below).layout(Layout::top_down(Align::Min)));
         c.horizontal(|ui| {
             let tw = w - 48.0;
@@ -645,6 +683,60 @@ pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
             transport(app, ui, 56.0);
         });
     });
+}
+
+/// Música | Clipe. A lista é da direita para a esquerda, como o resto do topo.
+fn clip_switch(app: &mut App, ui: &mut Ui) {
+    let p = pt(app);
+    let on = app.music.clip().is_some();
+    if on && theme::icon_button(ui, ic::FOLDER_OPEN, 18.0, false, tr(p, "Trocar ou tirar o clipe", "Change or remove the video")).clicked() {
+        clip_finder::open(app);
+    }
+    let label = match clip_finder::progress(app) {
+        Some(f) => format!("{} {:.0}%", tr(p, "Clipe", "Video"), f * 100.0),
+        None => tr(p, "Clipe", "Video").to_string(),
+    };
+    let tip = tr(p, "Assistir ao clipe desta música", "Watch this song's video");
+    if ui.add(theme::choice(label, on)).on_hover_text(tip).clicked() && !on {
+        match app.music.known_clip().filter(|c| c.path.exists()).cloned() {
+            Some(c) => app.music.show_clip(c),
+            None => clip_finder::open(app),
+        }
+    }
+    if ui.add(theme::choice(tr(p, "Música", "Song"), !on)).clicked() {
+        app.music.hide_clip();
+    }
+}
+
+/// O quadro do clipe para o ponto em que o som está.
+fn clip_view(app: &mut App, ui: &Ui, area: Rect) {
+    let Some(clip) = app.music.clip().cloned() else { return };
+    let pos = app.music.position_ms();
+    if app.player_ui.clip.as_ref().is_none_or(|s| s.video.path() != clip.path) {
+        let Some(ffmpeg) = app.engine.as_ref().map(|e| e.ffmpeg_path().to_path_buf()) else { return };
+        app.player_ui.clip = Some(Screen { video: ClipVideo::new(ffmpeg, clip, pos, ui.ctx()), texture: None });
+    }
+    let Some(screen) = app.player_ui.clip.as_mut() else { return };
+    if let Some(image) = screen.video.advance(pos) {
+        match &mut screen.texture {
+            Some(t) => t.set(image, egui::TextureOptions::LINEAR),
+            None => screen.texture = Some(ui.ctx().load_texture("clipe", image, egui::TextureOptions::LINEAR)),
+        }
+    }
+    match &screen.texture {
+        Some(t) => {
+            let size = t.resolution_vec2();
+            let k = (area.width() / size.x).min(area.height() / size.y);
+            widgets::paint_texture(ui.painter(), Rect::from_center_size(area.center(), size * k), 10, t.id(), Color32::WHITE);
+        }
+        None => {
+            let r = Rect::from_center_size(area.center(), Vec2::splat(28.0));
+            egui::Spinner::new().color(theme::accent_text()).paint_at(ui, r);
+        }
+    }
+    if app.music.is_playing() {
+        ui.ctx().request_repaint_after(screen.video.next_in(pos));
+    }
 }
 
 fn big_cover(app: &mut App, ui: &mut Ui, rect: Rect, t: &crate::music::library::Track) {

@@ -59,6 +59,7 @@ low memory use.
 - **Synced lyrics** from embedded tags or `.lrc` files
 - **Edit a song** and its **cover** right in the file: title, artist, album, genre, year, track, key and BPM
 - **Media keys** and system media controls, plus a full-screen player with a vinyl mode
+- **Music videos**: watch a song's video in the full-screen player, from a file or found on YouTube
 - **Phone sync** over your local network, paired with a one-time PIN. Off by default
 
 ### Appearance
@@ -83,6 +84,8 @@ low memory use.
 ### Privacy and safety
 - **Zero tracking.** No telemetry, analytics, or beacons of any kind
 - **Everything local.** History and settings live in SQLite and JSON under your user directory
+- **Music videos are searched only on request.** The app shows the exact text before sending it to YouTube, and
+  you can turn the search off
 - Interface available in **Portuguese and English**
 
 ## Tech stack

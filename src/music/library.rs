@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::clip::Clip;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 /// Época de escrita da biblioteca; mesma ideia de `db::database::history_epoch`:
@@ -209,6 +210,14 @@ impl Library {
                 title TEXT NOT NULL DEFAULT '',
                 artist TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (url, playlist_id)
+            );
+            -- Clipe de cada música. Só existe neste computador: não vai para o celular.
+            CREATE TABLE IF NOT EXISTS clips (
+                track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+                file_path TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                fps_num INTEGER NOT NULL,
+                fps_den INTEGER NOT NULL
             );",
         )?;
         // Bancos criados antes de existir a opção de fixar.
@@ -605,6 +614,34 @@ impl Library {
         self.write("DELETE FROM sync_devices WHERE device_id = ?1", [id]);
     }
 
+    // ------------------------------------------------------------- clipes
+
+    pub fn clips(&self) -> HashMap<i64, Clip> {
+        let sql = "SELECT track_id, file_path, duration_ms, fps_num, fps_den FROM clips WHERE fps_num > 0 AND fps_den > 0";
+        let Ok(mut stmt) = self.conn.prepare(sql) else { return HashMap::new() };
+        stmt.query_map([], |r| {
+            let clip = Clip {
+                path: r.get::<_, String>(1)?.into(),
+                duration_ms: r.get::<_, i64>(2)?.max(0) as u64,
+                fps: (r.get(3)?, r.get(4)?),
+            };
+            Ok((r.get(0)?, clip))
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    pub fn set_clip(&self, track: i64, c: &Clip) {
+        self.write(
+            "INSERT OR REPLACE INTO clips (track_id, file_path, duration_ms, fps_num, fps_den) VALUES (?1,?2,?3,?4,?5)",
+            params![track, c.path.to_string_lossy(), c.duration_ms as i64, c.fps.0, c.fps.1],
+        );
+    }
+
+    pub fn remove_clip(&self, track: i64) {
+        self.write("DELETE FROM clips WHERE track_id = ?1", [track]);
+    }
+
     fn write(&self, sql: &str, p: impl rusqlite::Params) {
         if let Err(e) = self.conn.execute(sql, p) {
             crate::applog::error(&format!("biblioteca: {e}"));
@@ -733,6 +770,17 @@ mod tests {
         };
         lib.save_playback(&s);
         assert_eq!(lib.load_playback(), s);
+    }
+
+    #[test]
+    fn clips_survive_and_leave_with_the_track() {
+        let lib = Library::in_memory();
+        let id = add(&lib, "x");
+        let c = Clip::fake("/clipes/é.mp4", 1234);
+        lib.set_clip(id, &c);
+        assert_eq!(lib.clips().get(&id), Some(&c));
+        lib.remove_track(id);
+        assert!(lib.clips().is_empty());
     }
 
     #[test]

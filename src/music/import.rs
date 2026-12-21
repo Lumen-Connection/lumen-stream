@@ -199,7 +199,7 @@ async fn read_youtube(engine: &DownloadEngine, id: &str) -> Result<(String, Vec<
     Ok((name, items))
 }
 
-async fn ytdlp_json(engine: &DownloadEngine, target: &str) -> Result<Value, String> {
+pub(super) async fn ytdlp_json(engine: &DownloadEngine, target: &str) -> Result<Value, String> {
     let mut cmd = engine.ytdlp_command();
     cmd.args(["--no-warnings", "--flat-playlist", "-J", "--"]).arg(target);
     #[cfg(windows)]
@@ -211,14 +211,14 @@ async fn ytdlp_json(engine: &DownloadEngine, target: &str) -> Result<Value, Stri
     serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
 }
 
-struct Candidate {
-    url: String,
-    title: String,
-    channel: String,
-    duration_ms: i64,
+pub(super) struct Candidate {
+    pub url: String,
+    pub title: String,
+    pub channel: String,
+    pub duration_ms: i64,
 }
 
-fn entries(json: &Value) -> impl Iterator<Item = Candidate> + '_ {
+pub(super) fn entries(json: &Value) -> impl Iterator<Item = Candidate> + '_ {
     json["entries"].as_array().into_iter().flatten().filter_map(|e| {
         let title = e["title"].as_str()?.to_string();
         // Itens apagados ou privados vêm na lista sem duração e sem canal.
@@ -251,7 +251,7 @@ async fn search(engine: &DownloadEngine, want: &Item) -> Option<Match> {
 }
 
 /// Nota de semelhança e se dá para confiar nela sem perguntar.
-fn score(want: &Item, got: &Candidate) -> (i32, bool) {
+pub(super) fn score(want: &Item, got: &Candidate) -> (i32, bool) {
     let title = fold(&got.title);
     let wanted = fold(&want.title);
     let mut n = 0;

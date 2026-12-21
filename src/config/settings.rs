@@ -142,6 +142,9 @@ pub struct Config {
     /// abre portas na rede.
     #[serde(default)]
     pub sync_enabled: bool,
+    /// Procurar clipes no YouTube, sempre a pedido. Desligada, o botão nem aparece ativo.
+    #[serde(default = "default_true")]
+    pub clip_search: bool,
     #[serde(default)]
     pub queue_panel: bool,
     /// Equalizador e normalização de volume.
@@ -362,6 +365,7 @@ impl Default for Config {
             music_folders: Vec::new(),
             auto_library: true,
             sync_enabled: false,
+            clip_search: true,
             queue_panel: false,
             sound: Default::default(),
             auto_check_updates: true,
