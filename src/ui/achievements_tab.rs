@@ -217,7 +217,7 @@ fn badge_card(ui: &mut egui::Ui, b: &Badge, pt: bool, desc_h: f32) {
 
     egui::Frame::NONE
         .fill(fill)
-        .corner_radius(egui::CornerRadius::same(theme::CARD_ROUNDING))
+        .corner_radius(egui::CornerRadius::same(theme::card_rounding()))
         .stroke(Stroke::new(1.0_f32, brd))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {

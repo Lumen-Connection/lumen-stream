@@ -209,7 +209,7 @@ fn every_screen_draws_and_the_main_flows_work() {
         }
     }
     // Temas com cenário: barra de baixo e tela cheia, larga e estreita.
-    for id in ["blue-hour", "yellow-fog", "red-heist", "reactor"] {
+    for id in ["blue-hour", "yellow-fog", "red-heist", "reactor", "night-city", "sand-plague"] {
         h.app.config.palette_dark = id.into();
         h.app.apply_theme(&h.ctx);
         assert!(h.app.skin().is_some(), "{id} sem cenário");

@@ -124,24 +124,34 @@ pub fn use_display_font(ctx: &egui::Context, skin: Option<Skin>) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique(DISPLAY), skin));
+    // Cyberpunk e Pathologic pedem cantos quase retos.
+    SHARP.store(matches!(skin, Some(Skin::NightCity | Skin::SandPlague)), Ordering::Relaxed);
     set_fonts(ctx, skin);
 }
 
 /// A fonte que a pessoa colocou na pasta do tema ou, sem ela, uma do Windows:
 /// Impact no Persona 5, Palatino no Final Fantasy VII, Segoe Black itálica no Persona 3,
-/// Trebuchet no Persona 4.
+/// Trebuchet no Persona 4, Rajdhani (embutida) no Cyberpunk 2077, Georgia no Pathologic 3.
 fn display_font(skin: Skin) -> Option<Vec<u8>> {
+    let is_font = |b: &Vec<u8>| [&[0, 1, 0, 0][..], b"OTTO", b"true", b"ttcf"].iter().any(|m| b.starts_with(m));
+    let own = [skin.user_file("ttf"), skin.user_file("otf")];
     let system = match skin {
         Skin::Reactor => "palab.ttf",
         Skin::BlueHour => "seguibli.ttf",
         Skin::YellowFog => "trebucbd.ttf",
         Skin::RedHeist => "impact.ttf",
+        // Vem com o app: é a fonte da interface do jogo e não é do Windows.
+        Skin::NightCity => {
+            let user = own.into_iter().filter_map(|path| std::fs::read(path).ok()).find(is_font);
+            return user.or_else(|| Some(RAJDHANI_BOLD.to_vec()));
+        }
+        Skin::SandPlague => "georgiab.ttf",
     };
-    [skin.user_file("ttf"), skin.user_file("otf"), format!("C:/Windows/Fonts/{system}").into()]
-        .into_iter()
+    own.into_iter()
+        .chain([format!("C:/Windows/Fonts/{system}").into()])
         .filter_map(|path| std::fs::read(path).ok())
         // O egui encerra o app com um arquivo que não é fonte.
-        .find(|b| [&[0, 1, 0, 0][..], b"OTTO", b"true", b"ttcf"].iter().any(|m| b.starts_with(m)))
+        .find(is_font)
 }
 
 fn set_fonts(ctx: &egui::Context, skin: Option<Skin>) {
@@ -157,9 +167,20 @@ fn set_fonts(ctx: &egui::Context, skin: Option<Skin>) {
     let semibold = add("segoe-bold", "C:/Windows/Fonts/seguisb.ttf")
         || add("segoe-bold", "C:/Windows/Fonts/segoeuib.ttf");
     let symbols = add("segoe-symbol", "C:/Windows/Fonts/seguisym.ttf");
+    let serif = skin == Some(Skin::SandPlague) && add("georgia", "C:/Windows/Fonts/georgia.ttf");
 
     if regular {
         fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "segoe".into());
+    }
+    // No Cyberpunk a tipografia do jogo vale para o app inteiro, não só títulos.
+    if skin == Some(Skin::NightCity) {
+        let data = egui::FontData::from_static(RAJDHANI_MEDIUM).tweak(rajdhani_tweak());
+        fonts.font_data.insert("rajdhani".into(), Arc::new(data));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "rajdhani".into());
+    }
+    // No Pathologic o app inteiro é serifado, como um livro antigo.
+    if serif {
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "georgia".into());
     }
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     if symbols {
@@ -169,7 +190,7 @@ fn set_fonts(ctx: &egui::Context, skin: Option<Skin>) {
     }
 
     let mut bold_stack = fonts.families[&FontFamily::Proportional].clone();
-    if semibold {
+    if semibold && skin != Some(Skin::NightCity) && !serif {
         bold_stack.insert(0, "segoe-bold".into());
     }
     if let Some(bytes) = skin.and_then(display_font) {
@@ -177,6 +198,9 @@ fn set_fonts(ctx: &egui::Context, skin: Option<Skin>) {
         // A Palatino assenta alto na linha; sem isto o rótulo dos botões sobe.
         if skin == Some(Skin::Reactor) {
             data.tweak.y_offset_factor = 0.18;
+        }
+        if skin == Some(Skin::NightCity) {
+            data.tweak = rajdhani_tweak();
         }
         fonts.font_data.insert(DISPLAY.into(), Arc::new(data));
         bold_stack.insert(0, DISPLAY.into());
@@ -191,8 +215,24 @@ fn set_fonts(ctx: &egui::Context, skin: Option<Skin>) {
     ctx.set_fonts(fonts);
 }
 
-pub const CARD_ROUNDING: u8 = 14;
-pub const WIDGET_ROUNDING: u8 = 9;
+const RAJDHANI_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/rajdhani/Rajdhani-Medium.ttf");
+const RAJDHANI_BOLD: &[u8] = include_bytes!("../../assets/fonts/rajdhani/Rajdhani-Bold.ttf");
+
+/// A Rajdhani é miúda para o mesmo corpo da Segoe.
+fn rajdhani_tweak() -> egui::FontTweak {
+    egui::FontTweak { scale: 1.12, ..Default::default() }
+}
+
+/// Ligado pelo tema que pede cantos quase retos.
+static SHARP: AtomicBool = AtomicBool::new(false);
+
+pub fn card_rounding() -> u8 {
+    if SHARP.load(Ordering::Relaxed) { 2 } else { 14 }
+}
+
+pub fn widget_rounding() -> u8 {
+    if SHARP.load(Ordering::Relaxed) { 1 } else { 9 }
+}
 
 pub fn apply(ctx: &egui::Context) {
     let k = colors();
@@ -233,7 +273,7 @@ pub fn apply(ctx: &egui::Context) {
         s.weak_bg_fill = bg;
         s.bg_stroke = Stroke::new(1.0_f32, line);
         s.fg_stroke = Stroke::new(1.0_f32, fg);
-        s.corner_radius = CornerRadius::same(WIDGET_ROUNDING);
+        s.corner_radius = CornerRadius::same(widget_rounding());
         s.expansion = 0.0;
     };
     let w = &mut v.widgets;
@@ -287,6 +327,8 @@ pub fn page_header(ui: &mut egui::Ui, heading: &str, subtitle: &str) {
     let drawn = match display_skin(ui.ctx()) {
         Some(Skin::RedHeist) => skins::cutout_heading(ui, heading, size, &colors()),
         Some(Skin::Reactor) => skins::serif_heading(ui, heading, size, &colors()),
+        Some(Skin::SandPlague) => skins::clock_heading(ui, heading, size, &colors()),
+        Some(Skin::NightCity) => skins::glitch_heading(ui, heading, size, &colors()),
         Some(Skin::BlueHour) => skins::slant_heading(ui, heading, size, &colors()),
         Some(Skin::YellowFog) => skins::banner_heading(ui, heading, size, &colors()),
         _ => false,
@@ -303,7 +345,7 @@ pub fn page_header(ui: &mut egui::Ui, heading: &str, subtitle: &str) {
 pub fn card_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(bg_card())
-        .corner_radius(CornerRadius::same(CARD_ROUNDING))
+        .corner_radius(CornerRadius::same(card_rounding()))
         .stroke(Stroke::new(1.0_f32, border()))
         .inner_margin(egui::Margin::same(CARD_MARGIN as i8))
 }
@@ -312,14 +354,14 @@ pub fn accent_button(label: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(label).font(bold_id(14.5)).color(on_accent()))
         .fill(accent())
         .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(WIDGET_ROUNDING))
+        .corner_radius(CornerRadius::same(widget_rounding()))
 }
 
 pub fn ghost_button(label: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(label).color(text()).size(14.5))
         .fill(bg_card_hover())
         .stroke(Stroke::new(1.0_f32, border()))
-        .corner_radius(CornerRadius::same(WIDGET_ROUNDING))
+        .corner_radius(CornerRadius::same(widget_rounding()))
 }
 
 /// Botão de opção (idioma, formato, filtro): preenchido quando escolhido.
@@ -332,7 +374,7 @@ pub fn choice(label: impl Into<String>, selected: bool) -> egui::Button<'static>
     egui::Button::new(RichText::new(label).color(fg).size(14.0))
         .fill(fill)
         .stroke(Stroke::new(1.0_f32, line))
-        .corner_radius(CornerRadius::same(WIDGET_ROUNDING))
+        .corner_radius(CornerRadius::same(widget_rounding()))
 }
 
 /// Contorno de controles pequenos. A borda dos cartões é discreta demais para
@@ -378,7 +420,7 @@ pub fn check(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
 /// Seletor de cor com contorno: sem ele, a cor igual à do cartão some.
 pub fn color_button(ui: &mut egui::Ui, color: &mut Color32) -> egui::Response {
     let r = egui::color_picker::color_edit_button_srgba(ui, color, egui::color_picker::Alpha::Opaque);
-    let round = CornerRadius::same(WIDGET_ROUNDING);
+    let round = CornerRadius::same(widget_rounding());
     ui.painter().rect_stroke(r.rect, round, Stroke::new(1.0_f32, control_line()), egui::StrokeKind::Outside);
     r
 }
@@ -451,7 +493,7 @@ pub fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> e
         _ => Color32::TRANSPARENT,
     };
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(WIDGET_ROUNDING), bg);
+    painter.rect_filled(rect, CornerRadius::same(widget_rounding()), bg);
 
     let fg = if selected {
         accent_text()

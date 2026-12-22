@@ -578,6 +578,7 @@ pub fn paint_scene(app: &App, ui: &Ui, rect: Rect) -> bool {
     if !image {
         skin.paint_backdrop(ui.painter(), rect, &k);
     }
+    skin.paint_overlay(ui.painter(), rect, &k);
     image
 }
 

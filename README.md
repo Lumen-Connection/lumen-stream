@@ -63,7 +63,7 @@ low memory use.
 - **Phone sync** over your local network, paired with a one-time PIN. Off by default
 
 ### Appearance
-- **48 themes**, dark and light, or follow the system
+- **54 themes**, dark and light, or follow the system
 - **Any accent colour**, or let it follow the cover of the song playing
 - **Theme editor** with live preview; copy a theme as text and share it
 

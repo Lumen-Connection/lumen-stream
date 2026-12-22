@@ -476,7 +476,12 @@ impl App {
 
     /// Cor de um painel: translúcida quando há capa borrada atrás dele.
     pub fn surface(&self, c: egui::Color32) -> egui::Color32 {
-        if self.backdrop { c.gamma_multiply(0.55) } else { c }
+        if !self.backdrop {
+            return c;
+        }
+        // Com o amarelo aberto atrás, os painéis precisam ser quase sólidos para se ler.
+        let solid = self.skin() == Some(crate::ui::skins::Skin::NightCity);
+        c.gamma_multiply(if solid { 0.92 } else { 0.55 })
     }
 
     /// Vai para uma aba pela navegação: sempre na página inicial dela.

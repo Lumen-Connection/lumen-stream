@@ -94,6 +94,8 @@ pub const BUILT_IN: &[Palette] = &[
     p("yellow-fog", "Persona 4 Revival", "Persona 4 Revival", [0x17140a, 0x262111, 0xfff8dc, 0xc9bd88, 0xffd91a, 0xff6a4d]),
     p("red-heist", "Persona 5 Royal", "Persona 5 Royal", [0x100809, 0x1f0d10, 0xfff7f5, 0xd3a8a8, 0xe5132d, 0xffb020]),
     p("reactor", "Final Fantasy VII", "Final Fantasy VII", [0x0b0f14, 0x161d26, 0xe6fff0, 0x96b3a6, 0x6dff8a, 0xff6b5a]),
+    p("night-city", "Cyberpunk 2077", "Cyberpunk 2077", [0x0b0a12, 0x171424, 0xf2f6ff, 0xa7a3c2, 0xfcee0a, 0xff5470]),
+    p("sand-plague", "Pathologic 3", "Pathologic 3", [0x15110d, 0x241d17, 0xeee4d0, 0xb3a48c, 0xd8694a, 0xff8a7a]),
     p("warm", "Vinil Quente", "Warm Vinyl", [0x1a1712, 0x2a2620, 0xf0ece4, 0xb8b0a2, 0xe8a44a, 0xe07070]),
     p("ocean", "Oceano", "Ocean", [0x0d1520, 0x162338, 0xe4f0f8, 0xa0c0d8, 0x4aa8e8, 0xf07070]),
     p("forest", "Floresta", "Forest", [0x121a12, 0x1f281f, 0xe8f0e8, 0xa8c0a8, 0x6bcf7f, 0xe57373]),

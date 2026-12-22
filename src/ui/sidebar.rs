@@ -139,7 +139,7 @@ fn pinned(app: &mut App, ui: &mut Ui) {
             let hot = resp.hovered() || resp.has_focus();
             if on || hot {
                 let bg = if on { theme::accent_soft() } else { theme::bg_card_hover() };
-                ui.painter().rect_filled(rect, CornerRadius::same(theme::WIDGET_ROUNDING), bg);
+                ui.painter().rect_filled(rect, CornerRadius::same(theme::widget_rounding()), bg);
             }
             let first = app.music.playlist_ids(pl.id).first().and_then(|t| app.music.track(*t));
             let cover = CoverRef::playlist(pl, first);
@@ -190,7 +190,7 @@ fn credit(ui: &mut Ui, app: &mut App, pt: bool) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
     let hot = resp.hovered() || resp.has_focus();
     if hot {
-        ui.painter().rect_filled(rect, CornerRadius::same(theme::WIDGET_ROUNDING), theme::bg_card_hover());
+        ui.painter().rect_filled(rect, CornerRadius::same(theme::widget_rounding()), theme::bg_card_hover());
     }
     let c = pos2(rect.min.x + 22.0, rect.center().y);
     match &app.connection_texture {
