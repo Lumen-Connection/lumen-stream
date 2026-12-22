@@ -1,40 +1,55 @@
 //! Retrospectiva: o que foi ouvido num mês ou num ano, e um cartão para salvar
 //! como imagem. Tudo sai do histórico local; nada é enviado.
+//!
+//! O fio entre a tela e o cartão é o ritmo do período: uma barra por dia (ou por
+//! mês), como um equalizador de quando se ouviu.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, TimeZone};
-use egui::{Align2, Color32, ColorImage, CornerRadius, FontId, Painter, Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::{Align, Align2, Color32, ColorImage, CornerRadius, FontId, Layout, Painter, Rect, RichText, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ic;
 
 use crate::app::{App, Tab};
-use crate::music::history::{Period, Recap, TOP, Top};
+use crate::music::covers::Covers;
+use crate::music::history::{Period, Recap, rhythm, summarize};
 use crate::music::library::now_ms;
 use crate::ui::i18n::Lang;
-use crate::ui::widgets::{self, tr};
+use crate::ui::widgets::{self, CoverRef, tr};
 use crate::ui::{palettes, theme};
 
 /// O cartão é desenhado nestas medidas e escalado para caber onde for.
 const CARD_W: f32 = 480.0;
 const CARD_H: f32 = 640.0;
-/// Largura a partir da qual cartão e listas ficam lado a lado.
-const SIDE_BY_SIDE: f32 = 860.0;
+/// Largura a partir da qual músicas e artistas ficam lado a lado.
+const SIDE_BY_SIDE: f32 = 820.0;
+/// Quantos artistas e álbuns acompanham as músicas.
+const SIDE_ROWS: usize = 5;
 /// De quanto em quanto tempo o histórico é relido com a tela aberta.
 const REFRESH: Duration = Duration::from_secs(2);
+/// Tempo para as capas do cartão chegarem antes da foto.
+const SETTLE: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub struct RecapUi {
     /// `None` acompanha o mês de agora.
     pub period: Option<Period>,
-    cache: Option<(Period, Instant, Arc<Recap>)>,
+    cache: Option<(Period, Instant, Arc<Data>)>,
     export: Option<Export>,
+}
+
+/// O que a tela mostra de um período.
+struct Data {
+    recap: Recap,
+    rhythm: Vec<i64>,
 }
 
 /// Exportação em andamento: o cartão fica na frente de tudo até a foto chegar.
 struct Export {
     since: Instant,
     frames: u8,
+    asked: bool,
     shot: Arc<Mutex<Option<ColorImage>>>,
 }
 
@@ -45,17 +60,24 @@ impl RecapUi {
     }
 }
 
-fn recap_of(app: &mut App, period: Period) -> Arc<Recap> {
-    if let Some((p, at, r)) = &app.recap.cache {
+fn load(app: &App, period: Period) -> Data {
+    let (from, to) = period.bounds();
+    let rows = app.music.lib.plays_between(from, to);
+    Data { recap: summarize(&rows), rhythm: rhythm(&rows, period) }
+}
+
+fn data_of(app: &mut App, period: Period) -> Arc<Data> {
+    if let Some((p, at, data)) = &app.recap.cache {
         if *p == period && at.elapsed() < REFRESH {
-            return r.clone();
+            return data.clone();
         }
     }
-    let (from, to) = period.bounds();
-    let recap = Arc::new(crate::music::history::summarize(&app.music.lib.plays_between(from, to)));
-    app.recap.cache = Some((period, Instant::now(), recap.clone()));
-    recap
+    let data = Arc::new(load(app, period));
+    app.recap.cache = Some((period, Instant::now(), data.clone()));
+    data
 }
+
+// ------------------------------------------------------------------ textos
 
 fn month_name(month: u32, pt: bool) -> &'static str {
     const PT: [&str; 12] = [
@@ -77,8 +99,30 @@ fn period_name(period: Period, pt: bool) -> String {
     }
 }
 
-/// "48 min" ou "12 h 05 min".
+/// "em dezembro", "in 2026".
+fn in_period(period: Period, pt: bool) -> String {
+    let what = match period {
+        Period::Month { month, .. } if pt => month_name(month, pt).to_lowercase(),
+        Period::Month { month, .. } => month_name(month, pt).to_string(),
+        Period::Year { year } => year.to_string(),
+    };
+    format!("{} {what}", if pt { "em" } else { "in" })
+}
+
+/// Nome de uma barra do ritmo: o dia no mês, o mês no ano.
+fn slot_name(period: Period, i: usize, pt: bool) -> String {
+    match period {
+        Period::Month { month, .. } if pt => format!("{} de {}", i + 1, month_name(month, pt).to_lowercase()),
+        Period::Month { month, .. } => format!("{} {}", month_name(month, pt), i + 1),
+        Period::Year { .. } => month_name(i as u32 + 1, pt).to_string(),
+    }
+}
+
+/// "48 min", "12 h 05 min" ou "< 1 min".
 fn listened(ms: i64) -> String {
+    if ms > 0 && ms < 60_000 {
+        return "< 1 min".into();
+    }
     let min = ms.max(0) / 60_000;
     match min / 60 {
         0 => format!("{min} min"),
@@ -86,25 +130,43 @@ fn listened(ms: i64) -> String {
     }
 }
 
-fn totals(r: &Recap, pt: bool) -> String {
-    let plays = match (pt, r.plays) {
-        (true, 1) => "reprodução",
-        (true, _) => "reproduções",
-        (false, 1) => "play",
-        (false, _) => "plays",
+/// Reproduções, músicas e artistas, cada número com o seu nome.
+fn counts(r: &Recap, pt: bool) -> [(i64, &'static str); 3] {
+    let pick = |n: i64, words: [&'static str; 4]| {
+        let [one_pt, many_pt, one_en, many_en] = words;
+        let word = match (pt, n) {
+            (true, 1) => one_pt,
+            (true, _) => many_pt,
+            (false, 1) => one_en,
+            (false, _) => many_en,
+        };
+        (n, word)
     };
-    let songs = match (pt, r.songs) {
-        (true, 1) => "música",
-        (true, _) => "músicas",
-        (false, 1) => "song",
-        (false, _) => "songs",
-    };
-    format!("{} {plays} · {} {songs}", r.plays, r.songs)
+    [
+        pick(r.plays, ["reprodução", "reproduções", "play", "plays"]),
+        pick(r.songs as i64, ["música", "músicas", "song", "songs"]),
+        pick(r.artist_count as i64, ["artista", "artistas", "artist", "artists"]),
+    ]
 }
 
-fn nothing(r: &Recap) -> bool {
-    r.plays == 0 && r.ms == 0
+/// Diz desde quando se conta, quando o período começou antes de o histórico
+/// existir: sem isto, um total pequeno pareceria errado.
+fn since_text(app: &App, period: Period, p: bool) -> Option<String> {
+    let first = app.music.lib.first_play_at()?;
+    let (from, to) = period.bounds();
+    const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+    if first < from + DAY_MS || first >= to {
+        return None;
+    }
+    let d = Local.timestamp_millis_opt(first).earliest()?;
+    Some(if p {
+        format!("Contando desde {:02}/{:02}/{}", d.day(), d.month(), d.year())
+    } else {
+        format!("Counting since {} {}, {}", month_name(d.month(), false), d.day(), d.year())
+    })
 }
+
+// -------------------------------------------------------------------- tela
 
 pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
     let p = app.config.lang == Lang::Pt;
@@ -116,53 +178,26 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
     ui.add_space(12.0);
     let now = Period::month_of(now_ms());
     let period = app.recap.period.unwrap_or(now);
-    controls(app, ui, period, now, p);
-    ui.add_space(14.0);
+    let data = data_of(app, period);
+    toolbar(app, ui, period, now, data.recap.plays > 0, p);
+    ui.add_space(16.0);
 
-    let recap = recap_of(app, period);
-    if nothing(&recap) {
-        widgets::empty_state(
-            ui,
-            ic::CHART_BAR,
-            tr(p, "Nada ouvido neste período", "Nothing played in this period"),
-            tr(p, "O que tocar no Volumen passa a contar aqui.", "What you play in Volumen starts counting here."),
-        );
-    } else if ui.available_width() >= SIDE_BY_SIDE {
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| preview(app, ui, &recap, period, 420.0, p));
-            ui.add_space(24.0);
-            ui.vertical(|ui| lists(app, ui, &recap, p));
-        });
+    if data.recap.plays == 0 && data.recap.ms == 0 {
+        silent(app, ui, &data, period, p);
     } else {
-        let width = ui.available_width().min(420.0);
-        preview(app, ui, &recap, period, width, p);
-        ui.add_space(18.0);
-        lists(app, ui, &recap, p);
+        hero(app, ui, &data, period, p);
+        ui.add_space(24.0);
+        if data.recap.plays > 0 {
+            rankings(app, ui, &data.recap, p);
+        } else {
+            not_counted(app, ui, p);
+        }
     }
-    since_note(app, ui, period, p);
-    export(app, ctx, &recap, period, p);
+    export(app, ctx, &data, period, p);
 }
 
-/// Avisa quando o período começou antes de o histórico existir: sem isto, um
-/// total pequeno pareceria errado.
-fn since_note(app: &App, ui: &mut Ui, period: Period, p: bool) {
-    let Some(first) = app.music.lib.first_play_at() else { return };
-    let (from, to) = period.bounds();
-    if first <= from || first >= to {
-        return;
-    }
-    let Some(d) = Local.timestamp_millis_opt(first).earliest() else { return };
-    let date = if p {
-        format!("{:02}/{:02}/{}", d.day(), d.month(), d.year())
-    } else {
-        format!("{} {}, {}", month_name(d.month(), false), d.day(), d.year())
-    };
-    ui.add_space(12.0);
-    let text = if p { format!("O histórico começa em {date}.") } else { format!("History starts on {date}.") };
-    ui.label(RichText::new(text).color(theme::text_faint()).size(12.5));
-}
-
-fn controls(app: &mut App, ui: &mut Ui, period: Period, now: Period, p: bool) {
+/// Mês ou ano, as setas e, havendo o que mostrar, o botão de salvar.
+fn toolbar(app: &mut App, ui: &mut Ui, period: Period, now: Period, can_save: bool, p: bool) {
     let yearly = matches!(period, Period::Year { .. });
     ui.horizontal_wrapped(|ui| {
         if ui.add(theme::choice(tr(p, "Mês", "Month"), !yearly)).clicked() && yearly {
@@ -187,89 +222,252 @@ fn controls(app: &mut App, ui: &mut Ui, period: Period, now: Period, p: bool) {
                 app.recap.period = Some(period.step(1));
             }
         });
+
+        if can_save {
+            let label = format!("{}  {}", ic::DOWNLOAD_SIMPLE, tr(p, "Salvar como PNG", "Save as PNG"));
+            let clicked = if ui.available_width() >= 180.0 {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.add(theme::accent_button(&label)).clicked())
+                    .inner
+            } else {
+                ui.end_row();
+                ui.add(theme::accent_button(&label)).clicked()
+            };
+            if clicked {
+                app.recap.export = Some(Export { since: Instant::now(), frames: 0, asked: false, shot: Default::default() });
+            }
+        }
     });
 }
 
-fn preview(app: &mut App, ui: &mut Ui, recap: &Recap, period: Period, width: f32, p: bool) {
-    let scale = width / CARD_W;
-    let (rect, _) = ui.allocate_exact_size(vec2(CARD_W * scale, CARD_H * scale), Sense::hover());
-    if ui.is_rect_visible(rect) {
-        paint_card(ui.painter(), rect, recap, period, p, 18);
-    }
-    ui.add_space(10.0);
-    let label = format!("{}  {}", ic::DOWNLOAD_SIMPLE, tr(p, "Salvar como PNG", "Save as PNG"));
-    if ui.add(theme::accent_button(&label)).clicked() {
-        app.recap.export = Some(Export { since: Instant::now(), frames: 0, shot: Default::default() });
-    }
-}
-
-/// Desenha o cartão inteiro dentro de `rect`, que tem a proporção dele.
-fn paint_card(painter: &Painter, rect: Rect, r: &Recap, period: Period, p: bool, rounding: u8) {
-    let s = rect.width() / CARD_W;
-    let at = |x: f32, y: f32| rect.min + vec2(x, y) * s;
-    let ground = theme::bg_card();
-    painter.rect_filled(rect, CornerRadius::same(rounding), ground);
-    let band = Rect::from_min_max(rect.min, at(CARD_W, 180.0));
-    let top = CornerRadius { nw: rounding, ne: rounding, ..CornerRadius::ZERO };
-    painter.rect_filled(band, top, palettes::mix(ground, theme::accent(), 0.22));
-    painter.rect_filled(Rect::from_min_max(at(0.0, 176.0), at(CARD_W, 180.0)), CornerRadius::ZERO, theme::accent());
-
-    let line = |x: f32, y: f32, w: f32, text: &str, font: FontId, color: Color32| {
-        let g = theme::elided(painter, text, font, color, w * s);
-        painter.galley(at(x, y), g, color);
-    };
-    let bold = |size: f32| theme::bold_id(size * s);
-    let plain = |size: f32| FontId::proportional(size * s);
-    let (fg, soft) = (theme::text(), theme::text_muted());
-
-    let kicker = format!("{} · {}", brand!(), tr(p, "Retrospectiva", "Recap"));
-    line(32.0, 26.0, 416.0, &kicker, bold(14.0), soft);
-    line(32.0, 46.0, 416.0, &period_name(period, p), bold(34.0), fg);
-    line(32.0, 100.0, 416.0, &listened(r.ms), bold(30.0), fg);
-    line(32.0, 142.0, 416.0, &totals(r, p), plain(14.0), soft);
-
-    line(32.0, 200.0, 416.0, tr(p, "Músicas", "Songs"), bold(15.0), soft);
-    for (i, t) in r.tracks.iter().take(5).enumerate() {
-        let y = 228.0 + i as f32 * 40.0;
-        line(32.0, y + 6.0, 24.0, &(i + 1).to_string(), bold(18.0), soft);
-        line(64.0, y, 330.0, &t.name, bold(15.0), fg);
-        line(64.0, y + 19.0, 330.0, &t.artist, plain(12.0), soft);
-        painter.text(at(448.0, y + 17.0), Align2::RIGHT_CENTER, format!("{}×", t.plays), bold(14.0), fg);
-    }
-
-    let column = |x: f32, heading: &str, list: &[Top]| {
-        line(x, 446.0, 196.0, heading, bold(15.0), soft);
-        for (i, t) in list.iter().take(5).enumerate() {
-            let y = 474.0 + i as f32 * 27.0;
-            line(x, y, 16.0, &(i + 1).to_string(), bold(13.0), soft);
-            line(x + 20.0, y, 176.0, &t.name, plain(14.0), fg);
-        }
-    };
-    column(32.0, tr(p, "Artistas", "Artists"), &r.artists);
-    column(252.0, tr(p, "Álbuns", "Albums"), &r.albums);
-}
-
-fn lists(app: &mut App, ui: &mut Ui, r: &Recap, p: bool) {
-    let various = tr(p, "Vários artistas", "Various artists");
-    let unknown = tr(p, "Artista desconhecido", "Unknown artist");
-    let mut play = None;
-    let mut section = |ui: &mut Ui, heading: &str, list: &[Top], sub: Option<&str>| {
-        if list.is_empty() {
-            return;
-        }
-        ui.label(theme::title(heading, 18.0));
-        ui.add_space(2.0);
-        for (i, t) in list.iter().enumerate().take(TOP) {
-            let detail = sub.map(|empty| if t.artist.is_empty() { empty } else { &t.artist });
-            if row(ui, i + 1, t, detail).clicked() {
-                play = Some(t.track);
+/// O tempo ouvido em destaque, os totais e o ritmo do período.
+fn hero(app: &App, ui: &mut Ui, data: &Data, period: Period, p: bool) {
+    let ground = palettes::mix(theme::bg_card(), theme::accent(), 0.13);
+    egui::Frame::NONE
+        .fill(ground)
+        .corner_radius(CornerRadius::same(theme::card_rounding()))
+        .inner_margin(egui::Margin::same(24))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let r = &data.recap;
+            let since = since_text(app, period, p);
+            let size = if theme::is_narrow(ui) { 40.0 } else { 58.0 };
+            let headline = |ui: &mut Ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new(listened(r.ms)).font(theme::bold_id(size)).color(theme::text()));
+                let what = tr(p, "de música", "of music");
+                ui.label(RichText::new(format!("{what} {}", in_period(period, p))).color(theme::text_muted()).size(16.0));
+                if let Some(since) = &since {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(since).color(theme::text_muted()).size(12.5));
+                }
+            };
+            // Lado a lado só se couber: a largura do texto muda com a fonte do tema.
+            let wide = |text: String, font: FontId| ui.painter().layout_no_wrap(text, font, theme::text()).size().x;
+            let totals: f32 = counts(r, p)
+                .into_iter()
+                .map(|(n, word)| {
+                    wide(n.to_string(), theme::bold_id(28.0)).max(wide(word.into(), FontId::proportional(13.0))) + 32.0
+                })
+                .sum();
+            if wide(listened(r.ms), theme::bold_id(size)) + totals <= ui.available_width() {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(headline);
+                    if r.plays > 0 {
+                        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.x = 32.0;
+                            for (n, word) in counts(r, p).into_iter().rev() {
+                                stat(ui, n, word);
+                            }
+                        });
+                    }
+                });
+            } else {
+                ui.vertical(headline);
+                if r.plays > 0 {
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 28.0;
+                        for (n, word) in counts(r, p) {
+                            stat(ui, n, word);
+                        }
+                    });
+                }
             }
+            ui.add_space(20.0);
+            rhythm_strip(ui, data, period, ground, p);
+        });
+}
+
+/// Um número com o nome embaixo. Pintado à mão: assim serve tanto da esquerda
+/// para a direita como ao contrário.
+fn stat(ui: &mut Ui, n: i64, word: &str) {
+    let number = ui.painter().layout_no_wrap(n.to_string(), theme::bold_id(28.0), theme::text());
+    let name = ui.painter().layout_no_wrap(word.to_string(), FontId::proportional(13.0), theme::text_muted());
+    let size = vec2(number.size().x.max(name.size().x), number.size().y + name.size().y);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    let below = rect.min + vec2(0.0, number.size().y);
+    ui.painter().galley(rect.min, number, theme::text());
+    ui.painter().galley(below, name, theme::text_muted());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{n} {word}")));
+}
+
+/// Barra cheia vale ao menos isto: um minuto sozinho não pode encher o quadro.
+fn full_bar(period: Period) -> i64 {
+    match period {
+        Period::Month { .. } => 30 * 60_000,
+        Period::Year { .. } => 4 * 60 * 60_000,
+    }
+}
+
+fn paint_rhythm(painter: &Painter, rect: Rect, values: &[i64], period: Period, ground: Color32) {
+    let step = rect.width() / values.len().max(1) as f32;
+    let gap = (step * 0.3).clamp(1.0, 10.0);
+    let top = values.iter().copied().max().unwrap_or(0);
+    let full = top.max(full_bar(period)) as f32;
+    let today = period.slot_of(now_ms());
+    let round = CornerRadius::same(((step - gap) / 2.0).clamp(0.0, 4.0) as u8);
+    for (i, &v) in values.iter().enumerate() {
+        let (height, color) = if v > 0 {
+            let height = (v as f32 / full * rect.height()).max(6.0);
+            let color = if v == top { theme::accent() } else { palettes::mix(ground, theme::accent(), 0.65) };
+            (height, color)
+        } else {
+            // O que ainda não chegou fica quase apagado.
+            let ahead = today.is_some_and(|t| i > t);
+            (3.0, palettes::mix(ground, theme::text_muted(), if ahead { 0.14 } else { 0.38 }))
+        };
+        let x = rect.left() + i as f32 * step;
+        let bar = Rect::from_min_max(pos2(x + gap / 2.0, rect.bottom() - height), pos2(x + step - gap / 2.0, rect.bottom()));
+        painter.rect_filled(bar, round, color);
+    }
+}
+
+/// A barra mais alta, quando há mais de uma para comparar.
+fn busiest(values: &[i64]) -> Option<(usize, i64)> {
+    if values.iter().filter(|v| **v > 0).count() < 2 {
+        return None;
+    }
+    values.iter().copied().enumerate().max_by_key(|(_, v)| *v)
+}
+
+/// As barras com os dias (ou meses) embaixo, o valor de cada uma ao passar o
+/// mouse e qual foi a maior.
+fn rhythm_strip(ui: &mut Ui, data: &Data, period: Period, ground: Color32, p: bool) {
+    const BARS: f32 = 88.0;
+    const AXIS: f32 = 20.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), BARS + AXIS), Sense::hover());
+    let slots = data.rhythm.len().max(1);
+    let step = rect.width() / slots as f32;
+    let bars = Rect::from_min_size(rect.min, vec2(rect.width(), BARS));
+    paint_rhythm(ui.painter(), bars, &data.rhythm, period, ground);
+
+    let marks: Vec<(usize, String)> = match period {
+        Period::Month { .. } => {
+            [1, 8, 15, 22, 29].into_iter().filter(|d| *d <= slots).map(|d| (d - 1, d.to_string())).collect()
         }
-        ui.add_space(14.0);
+        Period::Year { .. } => {
+            let letters = if step >= 30.0 { 3 } else { 1 };
+            (0..slots).map(|i| (i, month_name(i as u32 + 1, p).chars().take(letters).collect())).collect()
+        }
     };
-    section(ui, tr(p, "Músicas mais ouvidas", "Most played songs"), &r.tracks, Some(unknown));
-    section(ui, tr(p, "Artistas", "Artists"), &r.artists, None);
-    section(ui, tr(p, "Álbuns", "Albums"), &r.albums, Some(various));
+    for (i, mark) in marks {
+        let x = rect.left() + (i as f32 + 0.5) * step;
+        let at = pos2(x, bars.bottom() + 6.0);
+        ui.painter().text(at, Align2::CENTER_TOP, mark, FontId::proportional(11.5), theme::text_muted());
+    }
+    if let Some(at) = resp.hover_pos() {
+        let i = (((at.x - rect.left()) / step).max(0.0) as usize).min(slots - 1);
+        let ms = data.rhythm.get(i).copied().unwrap_or(0);
+        resp.on_hover_text_at_pointer(format!("{}: {}", slot_name(period, i, p), listened(ms)));
+    }
+
+    if let Some((i, ms)) = busiest(&data.rhythm) {
+        let what = match period {
+            Period::Month { .. } => tr(p, "Dia mais ouvido", "Busiest day"),
+            Period::Year { .. } => tr(p, "Mês mais ouvido", "Busiest month"),
+        };
+        let text = format!("{what}: {}, {}", slot_name(period, i, p), listened(ms));
+        ui.label(RichText::new(text).color(theme::text_muted()).size(13.0));
+    }
+}
+
+/// Período sem nada: as barras vazias mostram o que vai se preencher, e há um
+/// jeito de começar.
+fn silent(app: &mut App, ui: &mut Ui, data: &Data, period: Period, p: bool) {
+    theme::card_frame().inner_margin(egui::Margin::same(24)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+        paint_rhythm(ui.painter(), rect, &data.rhythm, period, theme::bg_card());
+        ui.add_space(18.0);
+        let heading = format!("{} {}", tr(p, "Nada ouvido", "Nothing played"), in_period(period, p));
+        ui.add(egui::Label::new(theme::title(heading, 22.0)).wrap());
+        let hint = tr(p, "O que tocar no Volumen passa a contar aqui.", "What you play in Volumen starts counting here.");
+        ui.label(RichText::new(hint).color(theme::text_muted()));
+        if period.slot_of(now_ms()).is_some() {
+            ui.add_space(8.0);
+            shuffle_button(app, ui, p);
+        }
+    });
+}
+
+/// Houve tempo de escuta, mas nenhuma música tocou o bastante para contar.
+fn not_counted(app: &mut App, ui: &mut Ui, p: bool) {
+    theme::card_frame().inner_margin(egui::Margin::same(24)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(theme::title(tr(p, "Nenhuma música contou ainda", "No song has counted yet"), 18.0));
+        let rule = tr(
+            p,
+            "Uma música entra na lista depois de tocar 30 segundos, ou metade dela se durar menos de um minuto.",
+            "A song joins the list after playing for 30 seconds, or half of it if it lasts under a minute.",
+        );
+        ui.label(RichText::new(rule).color(theme::text_muted()));
+        ui.add_space(8.0);
+        shuffle_button(app, ui, p);
+    });
+}
+
+fn shuffle_button(app: &mut App, ui: &mut Ui, p: bool) {
+    if app.music.tracks.iter().all(|t| t.missing) {
+        return;
+    }
+    let label = format!("{}  {}", ic::SHUFFLE, tr(p, "Tocar no aleatório", "Shuffle my library"));
+    if ui.add(theme::accent_button(&label)).clicked() {
+        let ids = app.music.tracks.iter().filter(|t| !t.missing).map(|t| t.id).collect();
+        app.music.shuffle_all(ids, tr(p, "Biblioteca", "Library"));
+    }
+}
+
+// ----------------------------------------------------------------- listas
+
+/// Capa da faixa ou, se ela saiu da biblioteca, um degradê na cor de destaque.
+fn cover_of(app: &App, track: i64) -> CoverRef {
+    app.music.track(track).map(CoverRef::track).unwrap_or_else(|| {
+        let a = theme::accent();
+        CoverRef { art: None, colors: (a, palettes::mix(a, Color32::BLACK, 0.45)), icon: ic::MUSIC_NOTE }
+    })
+}
+
+fn rankings(app: &mut App, ui: &mut Ui, r: &Recap, p: bool) {
+    let mut play = None;
+    let width = ui.available_width();
+    let side = !r.artists.is_empty() || !r.albums.is_empty();
+    if width >= SIDE_BY_SIDE {
+        const GAP: f32 = 16.0;
+        let left = ((width - GAP) * 0.6).floor();
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            panel(ui, left, |ui| songs(app, ui, r, p, &mut play));
+            if side {
+                panel(ui, width - left - GAP, |ui| artists_and_albums(app, ui, r, p, &mut play));
+            }
+        });
+    } else {
+        panel(ui, width, |ui| songs(app, ui, r, p, &mut play));
+        if side {
+            ui.add_space(16.0);
+            panel(ui, width, |ui| artists_and_albums(app, ui, r, p, &mut play));
+        }
+    }
     // Clicar toca a faixa (ou a última ouvida do artista ou álbum), se ainda existe.
     if let Some(id) = play.filter(|id| app.music.track(*id).is_some()) {
         let ids = app.music.tracks.iter().map(|t| t.id).collect();
@@ -277,36 +475,203 @@ fn lists(app: &mut App, ui: &mut Ui, r: &Recap, p: bool) {
     }
 }
 
-fn row(ui: &mut Ui, rank: usize, t: &Top, sub: Option<&str>) -> egui::Response {
-    let height = if sub.is_some() { 42.0 } else { 30.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    if ui.is_rect_visible(rect) {
-        if resp.hovered() || resp.has_focus() {
-            ui.painter().rect_filled(rect, CornerRadius::same(8), theme::bg_card_hover());
-        }
-        let painter = ui.painter().clone();
-        let cy = rect.center().y;
-        painter.text(pos2(rect.min.x + 16.0, cy), Align2::CENTER_CENTER, rank.to_string(), FontId::proportional(13.0), theme::text_muted());
-        let count = format!("{}× · {}", t.plays, listened(t.ms));
-        let used = painter
-            .text(pos2(rect.max.x - 10.0, cy), Align2::RIGHT_CENTER, count, FontId::proportional(12.5), theme::text_muted())
-            .width();
-        let (x, w) = (rect.min.x + 36.0, rect.width() - used - 58.0);
-        let y = if sub.is_some() { cy - 17.0 } else { cy - 9.0 };
-        let g = theme::elided(&painter, &t.name, theme::bold_id(14.0), theme::text(), w);
-        painter.galley(pos2(x, y), g, theme::text());
-        if let Some(sub) = sub {
-            let g = theme::elided(&painter, sub, FontId::proportional(12.0), theme::text_muted(), w);
-            painter.galley(pos2(x, cy + 2.0), g, theme::text_muted());
+/// Fundo sólido de uma lista, com `width` no total: solta sobre o wallpaper de
+/// um tema, ela se perderia na imagem.
+fn panel(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
+    const PAD: i8 = 12;
+    theme::card_frame().inner_margin(egui::Margin::same(PAD)).show(ui, |ui| {
+        ui.vertical(|ui| {
+            // A borda de um ponto de cada lado também conta.
+            ui.set_width(width - 2.0 * f32::from(PAD) - 2.0);
+            add(ui);
+        });
+    });
+}
+
+fn songs(app: &mut App, ui: &mut Ui, r: &Recap, p: bool, play: &mut Option<i64>) {
+    ui.label(theme::title(tr(p, "Músicas mais ouvidas", "Most played songs"), 18.0));
+    ui.add_space(4.0);
+    ui.spacing_mut().item_spacing.y = 2.0;
+    let unknown = tr(p, "Artista desconhecido", "Unknown artist");
+    let best = r.tracks.first().map_or(1, |t| t.plays).max(1);
+    for (i, t) in r.tracks.iter().enumerate() {
+        let entry = Entry {
+            rank: i + 1,
+            name: &t.name,
+            sub: if t.artist.is_empty() { unknown } else { &t.artist },
+            plays: t.plays,
+            ms: t.ms,
+            share: Some(t.plays as f32 / best as f32),
+            round: false,
+            big: i == 0,
+        };
+        let cover = cover_of(app, t.track);
+        if entry_row(app, ui, &cover, entry).clicked() {
+            *play = Some(t.track);
         }
     }
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &t.name));
+}
+
+fn artists_and_albums(app: &mut App, ui: &mut Ui, r: &Recap, p: bool, play: &mut Option<i64>) {
+    let various = tr(p, "Vários artistas", "Various artists");
+    let groups = [
+        (tr(p, "Artistas", "Artists"), &r.artists, true),
+        (tr(p, "Álbuns", "Albums"), &r.albums, false),
+    ];
+    for (n, (heading, list, artists)) in groups.into_iter().filter(|g| !g.1.is_empty()).enumerate() {
+        if n > 0 {
+            ui.add_space(18.0);
+        }
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(theme::title(heading, 18.0));
+        ui.add_space(4.0);
+        for (i, t) in list.iter().take(SIDE_ROWS).enumerate() {
+            let sub = match artists {
+                true => "",
+                false if t.artist.is_empty() => various,
+                false => &t.artist,
+            };
+            let entry =
+                Entry { rank: i + 1, name: &t.name, sub, plays: t.plays, ms: t.ms, share: None, round: artists, big: false };
+            let cover = cover_of(app, t.track);
+            if entry_row(app, ui, &cover, entry).clicked() {
+                *play = Some(t.track);
+            }
+        }
+    }
+}
+
+/// Uma linha de lista.
+struct Entry<'a> {
+    rank: usize,
+    name: &'a str,
+    sub: &'a str,
+    plays: i64,
+    ms: i64,
+    /// Parte das reproduções em relação à primeira, para a barrinha.
+    share: Option<f32>,
+    round: bool,
+    /// A primeira colocada ganha mais espaço.
+    big: bool,
+}
+
+fn entry_row(app: &mut App, ui: &mut Ui, cover: &CoverRef, e: Entry) -> egui::Response {
+    let (height, side) = if e.big { (96.0, 80.0) } else { (52.0, 40.0) };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter().clone();
+        if resp.hovered() || resp.has_focus() {
+            painter.rect_filled(rect, CornerRadius::same(theme::widget_rounding()), theme::bg_card_hover());
+        }
+        let cy = rect.center().y;
+        let rank_font = theme::bold_id(if e.big { 18.0 } else { 13.0 });
+        let rank_at = pos2(rect.left() + 14.0, cy);
+        painter.text(rank_at, Align2::CENTER_CENTER, e.rank.to_string(), rank_font, theme::text_muted());
+        let art = Rect::from_center_size(pos2(rect.left() + 32.0 + side / 2.0, cy), vec2(side, side));
+        let rounding = match (e.round, e.big) {
+            (true, _) => (side / 2.0) as u8,
+            (false, true) => 10,
+            (false, false) => 6,
+        };
+        widgets::paint_cover(ui, &mut app.music.covers, art, rounding, cover);
+
+        let edge = rect.right() - 12.0;
+        let count_font = theme::bold_id(if e.big { 24.0 } else { 14.0 });
+        let count = format!("{}×", e.plays);
+        let count = painter.text(pos2(edge, cy), Align2::RIGHT_BOTTOM, count, count_font, theme::text());
+        let time = FontId::proportional(12.0);
+        let time = painter.text(pos2(edge, cy + 1.0), Align2::RIGHT_TOP, listened(e.ms), time, theme::text_muted());
+        let mut right = count.left().min(time.left()) - 14.0;
+        if let Some(share) = e.share.filter(|_| rect.width() >= 500.0) {
+            const METER: f32 = 112.0;
+            let track = Rect::from_min_size(pos2(right - METER, cy - 2.0), vec2(METER, 4.0));
+            painter.rect_filled(track, 2, palettes::mix(theme::bg_card(), theme::text_muted(), 0.22));
+            let fill = vec2((METER * share).max(4.0), 4.0);
+            painter.rect_filled(Rect::from_min_size(track.min, fill), 2, theme::accent());
+            right = track.left() - 14.0;
+        }
+
+        let x = art.right() + 14.0;
+        let name_font = theme::bold_id(if e.big { 21.0 } else { 14.0 });
+        let name = theme::elided(&painter, e.name, name_font, theme::text(), right - x);
+        if e.sub.is_empty() {
+            painter.galley(pos2(x, cy - name.size().y / 2.0), name, theme::text());
+        } else {
+            painter.galley(pos2(x, cy - name.size().y), name, theme::text());
+            let sub_font = FontId::proportional(if e.big { 14.0 } else { 12.0 });
+            let sub = theme::elided(&painter, e.sub, sub_font, theme::text_muted(), right - x);
+            painter.galley(pos2(x, cy + 1.0), sub, theme::text_muted());
+        }
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, e.name));
     resp
+}
+
+// ------------------------------------------------------------------ cartão
+
+/// Desenha o cartão inteiro dentro de `rect`, que tem a proporção dele. `art`
+/// traz as capas das primeiras músicas, na ordem.
+fn paint_card(ui: &Ui, covers: &mut Covers, rect: Rect, data: &Data, art: &[CoverRef], period: Period, p: bool) {
+    let s = rect.width() / CARD_W;
+    let at = |x: f32, y: f32| rect.min + vec2(x, y) * s;
+    let square = |x: f32, y: f32, side: f32| Rect::from_min_size(at(x, y), vec2(side, side) * s);
+    let painter = ui.painter();
+    let r = &data.recap;
+    let ground = theme::bg_card();
+    let top = palettes::mix(ground, theme::accent(), 0.16);
+    painter.rect_filled(rect, CornerRadius::ZERO, ground);
+    painter.rect_filled(Rect::from_min_max(rect.min, at(CARD_W, 262.0)), CornerRadius::ZERO, top);
+
+    let line = |x: f32, y: f32, w: f32, text: &str, font: FontId, color: Color32| {
+        let g = theme::elided(painter, text, font, color, w * s);
+        painter.galley(at(x, y), g, color);
+    };
+    let end = |x: f32, y: f32, text: String, font: FontId| {
+        painter.text(at(x, y), Align2::RIGHT_TOP, text, font, theme::text());
+    };
+    let bold = |size: f32| theme::bold_id(size * s);
+    let plain = |size: f32| FontId::proportional(size * s);
+    let (fg, soft) = (theme::text(), theme::text_muted());
+
+    line(32.0, 26.0, 200.0, brand!(), bold(17.0), soft);
+    end(448.0, 26.0, period_name(period, p), bold(17.0));
+    line(32.0, 54.0, 416.0, &listened(r.ms), bold(56.0), fg);
+    line(32.0, 126.0, 416.0, &format!("{} {}", tr(p, "de música", "of music"), in_period(period, p)), plain(15.0), soft);
+    for (i, (n, word)) in counts(r, p).into_iter().enumerate() {
+        let x = 32.0 + i as f32 * 140.0;
+        line(x, 154.0, 130.0, &n.to_string(), bold(22.0), fg);
+        line(x, 183.0, 130.0, word, plain(12.0), soft);
+    }
+    paint_rhythm(painter, Rect::from_min_max(at(32.0, 208.0), at(448.0, 244.0)), &data.rhythm, period, top);
+
+    if let (Some(first), Some(cover)) = (r.tracks.first(), art.first()) {
+        widgets::paint_cover(ui, covers, square(32.0, 284.0, 112.0), (8.0 * s) as u8, cover);
+        line(164.0, 288.0, 284.0, tr(p, "Mais ouvida", "Most played"), plain(13.0), soft);
+        line(164.0, 308.0, 284.0, &first.name, bold(22.0), fg);
+        line(164.0, 340.0, 284.0, &first.artist, plain(15.0), soft);
+        let [(n, word), ..] = counts(&Recap { plays: first.plays, ..Default::default() }, p);
+        line(164.0, 368.0, 284.0, &format!("{n} {word}"), bold(15.0), theme::accent_text());
+    }
+    for (i, (t, cover)) in r.tracks.iter().zip(art).enumerate().skip(1) {
+        let y = 418.0 + (i - 1) as f32 * 38.0;
+        line(32.0, y + 6.0, 16.0, &(i + 1).to_string(), bold(14.0), soft);
+        widgets::paint_cover(ui, covers, square(54.0, y, 32.0), (4.0 * s) as u8, cover);
+        line(98.0, y - 1.0, 290.0, &t.name, bold(14.0), fg);
+        line(98.0, y + 17.0, 290.0, &t.artist, plain(11.5), soft);
+        end(448.0, y + 7.0, format!("{}×", t.plays), bold(14.0));
+    }
+
+    for (x, label, list) in [(32.0, tr(p, "Artista", "Artist"), &r.artists), (252.0, tr(p, "Álbum", "Album"), &r.albums)] {
+        if let Some(first) = list.first() {
+            line(x, 580.0, 196.0, label, plain(12.0), soft);
+            line(x, 597.0, 196.0, &first.name, bold(16.0), fg);
+        }
+    }
 }
 
 /// Enquanto exporta: mostra o cartão no maior tamanho que a janela permite, pede
 /// a foto da tela e, quando ela chega, recorta e grava.
-fn export(app: &mut App, ctx: &egui::Context, recap: &Recap, period: Period, p: bool) {
+fn export(app: &mut App, ctx: &egui::Context, data: &Data, period: Period, p: bool) {
     let Some(state) = app.recap.export.as_mut() else { return };
     let shot = state.shot.lock().unwrap().take();
     if let Some(image) = shot {
@@ -321,7 +686,13 @@ fn export(app: &mut App, ctx: &egui::Context, recap: &Recap, period: Period, p: 
         }
         return;
     }
+    // Uns quadros para as fontes e as capas do cartão chegarem, depois a foto.
+    state.frames = state.frames.saturating_add(1);
+    let ask = !state.asked && state.frames >= 2 && state.since.elapsed() >= SETTLE;
+    state.asked |= ask;
+    let out = state.shot.clone();
 
+    let art: Vec<CoverRef> = data.recap.tracks.iter().take(5).map(|t| cover_of(app, t.track)).collect();
     let screen = ctx.content_rect();
     let scale = ((screen.width() - 32.0) / CARD_W).min((screen.height() - 32.0) / CARD_H);
     // Alinhado aos pixels da tela: o recorte não pega uma fresta do fundo.
@@ -338,21 +709,18 @@ fn export(app: &mut App, ctx: &egui::Context, recap: &Recap, period: Period, p: 
             // Engole os cliques e cobre a tela: nada por cima do cartão.
             ui.allocate_rect(screen, Sense::click_and_drag());
             ui.painter().rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(235));
-            // Sem cantos redondos: o recorte é um retângulo.
-            paint_card(ui.painter(), card, recap, period, p, 0);
+            paint_card(ui, &mut app.music.covers, card, data, &art, period, p);
         });
 
-    // Um quadro para o cartão assentar (fontes novas neste tamanho), depois a foto.
-    state.frames = state.frames.saturating_add(1);
-    if state.frames == 2 {
-        let (out, wake) = (state.shot.clone(), ctx.clone());
+    if ask {
+        let wake = ctx.clone();
         ctx.request_screenshot(move |full: Arc<ColorImage>| {
             // A folga cobre o erro de conta: o recorte trunca para baixo.
             *out.lock().unwrap() = Some(full.region(&card.translate(vec2(0.01, 0.01)), Some(ppp)));
             wake.request_repaint();
         });
     }
-    ctx.request_repaint_after(Duration::from_millis(100));
+    ctx.request_repaint_after(Duration::from_millis(50));
 }
 
 fn file_name(period: Period) -> String {
@@ -388,6 +756,8 @@ fn save(app: &mut App, image: &ColorImage, period: Period, p: bool) {
     }
 }
 
+// ------------------------------------------------------------------ Início
+
 /// Faixa do Início que leva à retrospectiva, quando já há o que mostrar.
 pub fn home_banner(app: &mut App, ui: &mut Ui, p: bool) {
     if app.music.lib.first_play_at().is_none() {
@@ -396,13 +766,13 @@ pub fn home_banner(app: &mut App, ui: &mut Ui, p: bool) {
     // No começo do mês ainda não há nada: mostra o que passou.
     let now = Period::month_of(now_ms());
     let mut period = now;
-    let mut recap = recap_of(app, period);
-    if nothing(&recap) {
+    let mut data = data_of(app, period);
+    if data.recap.plays == 0 {
         period = now.step(-1);
-        let (from, to) = period.bounds();
-        recap = Arc::new(crate::music::history::summarize(&app.music.lib.plays_between(from, to)));
+        data = Arc::new(load(app, period));
     }
-    if nothing(&recap) {
+    let recap = &data.recap;
+    if recap.plays == 0 {
         return;
     }
     let month = match period {
@@ -414,6 +784,8 @@ pub fn home_banner(app: &mut App, ui: &mut Ui, p: bool) {
     } else {
         format!("{}  Your {month} recap", ic::CHART_BAR)
     };
+    let [(plays, plays_word), (songs, songs_word), _] = counts(recap, p);
+    let summary = format!("{} · {plays} {plays_word} · {songs} {songs_word}", listened(recap.ms));
     ui.add_space(14.0);
     theme::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
@@ -422,7 +794,7 @@ pub fn home_banner(app: &mut App, ui: &mut Ui, p: bool) {
             // A linha nasce da altura do botão, para o texto ficar centrado com ele.
             ui.set_row_height(ui.spacing().interact_size.y.max(34.0));
             ui.label(RichText::new(heading).font(theme::bold_id(15.0)));
-            ui.label(RichText::new(format!("{} · {}", listened(recap.ms), totals(&recap, p))).color(theme::text_muted()));
+            ui.label(RichText::new(summary).color(theme::text_muted()));
             if ui.add(theme::ghost_button(tr(p, "Abrir", "Open"))).clicked() {
                 app.go(Tab::Recap);
                 app.recap.period = (period != now).then_some(period);
@@ -438,10 +810,17 @@ mod tests {
     #[test]
     fn durations_and_file_names() {
         assert_eq!(listened(0), "0 min");
+        assert_eq!(listened(500), "< 1 min");
         assert_eq!(listened(59 * 60_000), "59 min");
         assert_eq!(listened(725 * 60_000), "12 h 05 min");
         assert_eq!(file_name(Period::Year { year: 2027 }), "volumen-retrospectiva-2027.png");
         assert_eq!(file_name(Period::Month { year: 2027, month: 3 }), "volumen-retrospectiva-2027-03.png");
+    }
+
+    #[test]
+    fn the_busiest_slot_needs_something_to_compare_with() {
+        assert_eq!(busiest(&[0, 9, 0]), None);
+        assert_eq!(busiest(&[3, 0, 9]), Some((2, 9)));
     }
 
     #[test]

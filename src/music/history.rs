@@ -119,6 +119,29 @@ impl Period {
         }
     }
 
+    /// Em quantas partes o período se divide no desenho do ritmo: os dias do mês
+    /// ou os meses do ano.
+    pub fn slots(self) -> usize {
+        let Period::Month { year, month } = self else { return 12 };
+        let Period::Month { year: ny, month: nm } = self.step(1) else { return 31 };
+        NaiveDate::from_ymd_opt(year, month, 1)
+            .zip(NaiveDate::from_ymd_opt(ny, nm, 1))
+            .map_or(31, |(a, b)| (b - a).num_days() as usize)
+    }
+
+    /// A parte do período em que cai o instante `ms` (dia 1 ou janeiro é a 0).
+    pub fn slot_of(self, ms: i64) -> Option<usize> {
+        let (from, to) = self.bounds();
+        if !(from..to).contains(&ms) {
+            return None;
+        }
+        let d = Local.timestamp_millis_opt(ms).earliest()?;
+        Some(match self {
+            Period::Month { .. } => d.day0(),
+            Period::Year { .. } => d.month0(),
+        } as usize)
+    }
+
     /// Do primeiro instante ao primeiro do período seguinte, no fuso daqui.
     pub fn bounds(self) -> (i64, i64) {
         let start = |p: Period| {
@@ -139,6 +162,7 @@ impl Period {
 #[derive(Clone, Debug, Default)]
 pub struct Play {
     pub track: i64,
+    pub at: i64,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -163,6 +187,8 @@ pub struct Recap {
     pub plays: i64,
     /// Músicas diferentes que contaram ao menos uma vez.
     pub songs: usize,
+    /// Artistas diferentes, também só os que contaram.
+    pub artist_count: usize,
     pub tracks: Vec<Top>,
     pub artists: Vec<Top>,
     pub albums: Vec<Top>,
@@ -204,6 +230,7 @@ pub fn summarize(rows: &[Play]) -> Recap {
     let mut albums = rank(rows, |r| {
         (!r.album.is_empty()).then(|| (fold(&r.album), r.album.clone(), r.artist.clone()))
     });
+    let artist_count = artists.len();
     for list in [&mut tracks, &mut artists, &mut albums] {
         list.truncate(TOP);
     }
@@ -211,16 +238,28 @@ pub fn summarize(rows: &[Play]) -> Recap {
         ms: rows.iter().map(|r| r.ms).sum(),
         plays: rows.iter().map(|r| r.plays).sum(),
         songs: counted.len(),
+        artist_count,
         tracks,
         artists,
         albums,
     }
 }
 
+/// Quanto se ouviu em cada parte do período.
+pub fn rhythm(rows: &[Play], period: Period) -> Vec<i64> {
+    let mut out = vec![0; period.slots()];
+    for r in rows {
+        if let Some(slot) = period.slot_of(r.at).and_then(|i| out.get_mut(i)) {
+            *slot += r.ms;
+        }
+    }
+    out
+}
+
 impl Library {
     pub fn plays_between(&self, from: i64, to: i64) -> Vec<Play> {
         let Ok(mut stmt) = self.conn.prepare(
-            "SELECT track_id, title, artist, album, listened_ms, plays FROM plays \
+            "SELECT track_id, title, artist, album, listened_ms, plays, played_at FROM plays \
              WHERE played_at >= ?1 AND played_at < ?2 ORDER BY played_at, id",
         ) else {
             return Vec::new();
@@ -233,6 +272,7 @@ impl Library {
                 album: r.get(3)?,
                 ms: r.get(4)?,
                 plays: r.get(5)?,
+                at: r.get(6)?,
             })
         })
         .map(|rows| rows.flatten().collect())
@@ -302,6 +342,7 @@ mod tests {
     fn the_recap_counts_time_and_ranks_by_plays() {
         let row = |title: &str, artist: &str, album: &str, ms, plays| Play {
             track: 1,
+            at: 0,
             title: title.into(),
             artist: artist.into(),
             album: album.into(),
@@ -321,7 +362,24 @@ mod tests {
         assert_eq!(names(&r.tracks), [("Solta".into(), 3), ("Um".into(), 2), ("Dois".into(), 1)]);
         assert_eq!(names(&r.artists), [("Banda".into(), 3)], "quem só foi pulado não entra");
         assert_eq!(names(&r.albums), [("Disco".into(), 3)]);
+        assert_eq!(r.artist_count, 1);
         assert_eq!(r.albums[0].artist, "", "álbum de vários artistas");
+    }
+
+    #[test]
+    fn the_rhythm_has_one_slot_per_day_or_month() {
+        assert_eq!(Period::Month { year: 2028, month: 2 }.slots(), 29);
+        assert_eq!(Period::Month { year: 2026, month: 12 }.slots(), 31);
+        assert_eq!(Period::Year { year: 2026 }.slots(), 12);
+        let march = Period::Month { year: 2027, month: 3 };
+        let (from, to) = march.bounds();
+        let day = 24 * 60 * 60 * 1000;
+        let play = |at, ms| Play { at, ms, ..Default::default() };
+        let rows = [play(from, 10), play(from + day / 2, 5), play(from + 2 * day, 7), play(to, 99)];
+        let by_day = rhythm(&rows, march);
+        assert_eq!((by_day.len(), by_day[0], by_day[1], by_day[2]), (31, 15, 0, 7));
+        assert_eq!(by_day.iter().sum::<i64>(), 22, "o mês seguinte fica de fora");
+        assert_eq!(rhythm(&rows, Period::Year { year: 2027 })[2], 22);
     }
 
     #[test]
