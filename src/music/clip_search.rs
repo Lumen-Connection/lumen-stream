@@ -72,6 +72,32 @@ pub fn files() -> Vec<PathBuf> {
     all.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect()
 }
 
+/// Um clipe baixado, para decidir o que sai quando falta espaço.
+pub struct Stored {
+    pub path: PathBuf,
+    pub bytes: u64,
+    /// Zero: nenhuma música o usa mais.
+    pub seen_at: i64,
+    pub keep: bool,
+}
+
+/// O que tirar para caber em `limit`: primeiro o visto há mais tempo.
+pub fn excess(mut all: Vec<Stored>, limit: u64) -> Vec<PathBuf> {
+    let mut total: u64 = all.iter().map(|s| s.bytes).sum();
+    all.sort_by_key(|s| s.seen_at);
+    let mut out = Vec::new();
+    for s in all {
+        if total <= limit {
+            break;
+        }
+        if !s.keep {
+            total -= s.bytes;
+            out.push(s.path);
+        }
+    }
+    out
+}
+
 /// Manda para a Lixeira. Em segundo plano e com insistência: o ffmpeg que mostrava
 /// o clipe pode levar um instante para soltar o arquivo.
 pub fn trash(paths: Vec<PathBuf>) {
@@ -215,6 +241,17 @@ mod tests {
     fn only_downloaded_files_are_ours_to_delete() {
         assert!(is_ours(&dir().join("abc.mp4")));
         assert!(!is_ours(Path::new("/filmes/clips/abc.mp4")));
+    }
+
+    #[test]
+    fn the_least_recently_watched_leaves_first_and_kept_ones_stay() {
+        let s = |name: &str, bytes, seen_at, keep| Stored { path: name.into(), bytes, seen_at, keep };
+        let all = || vec![s("novo", 40, 300, false), s("mantido", 40, 1, true), s("velho", 40, 100, false), s("solto", 10, 0, false)];
+        let names = |limit| excess(all(), limit).iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert!(names(130).is_empty(), "cabe exatamente");
+        assert_eq!(names(125), ["solto"]);
+        assert_eq!(names(90), ["solto", "velho"]);
+        assert_eq!(names(0), ["solto", "velho", "novo"], "o mantido não sai nem sem espaço");
     }
 
     /// Rede de verdade: `cargo test -- --ignored finds_and_downloads`.

@@ -12,8 +12,19 @@ use std::time::{Duration, Instant};
 use egui::ColorImage;
 
 pub const EXTENSIONS: &[&str] = &["mp4", "m4v", "mkv", "webm", "mov", "avi"];
-const MAX_W: u32 = 1280;
-const MAX_H: u32 = 720;
+/// Tamanhos em que o vídeo é decodificado. Usa-se o menor que cobre a tela: converter
+/// e enviar pixels que ninguém vê é a maior parte do custo.
+///
+/// Decodificar na placa de vídeo foi medido e não compensou: abrir o dispositivo
+/// atrasa o primeiro quadro em cerca de 1 s, e trazer os quadros de volta gasta o que
+/// se economizou.
+const SIZES: [(u32, u32); 3] = [(640, 360), (960, 540), (1280, 720)];
+const LARGEST: usize = SIZES.len() - 1;
+/// Quanto a janela precisa ficar no novo tamanho antes de o vídeo acompanhar.
+const SETTLE: Duration = Duration::from_millis(400);
+/// Ao arrastar a barra, distância que já pede outro quadro. Menor que a folga de
+/// `jumped_back`: ao soltar, o vídeo aberto no arraste serve.
+const SCRUB_STEP_MS: u64 = 40;
 /// Quadros prontos à espera (~3,7 MB cada em 720p).
 const AHEAD: usize = 6;
 /// Mais atrasado que isto, recomeçar do ponto certo é mais rápido que alcançar.
@@ -140,11 +151,13 @@ pub struct ClipVideo {
     start_ms: u64,
     shown_ms: Option<u64>,
     born: Instant,
+    size: usize,
+    resizing: Option<(usize, Instant)>,
     pub stats: Stats,
 }
 
 impl ClipVideo {
-    pub fn new(ffmpeg: PathBuf, clip: Clip, at_ms: u64, wake: &egui::Context) -> Self {
+    pub fn new(ffmpeg: PathBuf, clip: Clip, at_ms: u64, shown: egui::Vec2, wake: &egui::Context) -> Self {
         let mut v = ClipVideo {
             ffmpeg,
             clip,
@@ -154,6 +167,8 @@ impl ClipVideo {
             start_ms: 0,
             shown_ms: None,
             born: Instant::now(),
+            size: size_for(shown),
+            resizing: None,
             stats: Stats::default(),
         };
         v.restart(at_ms);
@@ -170,10 +185,51 @@ impl ClipVideo {
         self.start_ms = at_ms;
         self.shown_ms = None;
         self.born = Instant::now();
-        match spawn(&self.ffmpeg, &self.clip, at_ms, self.wake.clone()) {
+        match spawn(&self.ffmpeg, &self.clip, SIZES[self.size], at_ms, self.wake.clone()) {
             Ok(rx) => self.rx = Some(rx),
             Err(e) => crate::applog::error(&format!("clipe: {e}")),
         }
+    }
+
+    /// Acompanha o tamanho da imagem na tela, em pixels de verdade. Espera a janela
+    /// parar: cada troca abre o vídeo de novo.
+    pub fn fit(&mut self, shown: egui::Vec2, pos_ms: u64) {
+        let want = size_for(shown);
+        if want == self.size {
+            self.resizing = None;
+            return;
+        }
+        match self.resizing {
+            Some((size, since)) if size == want => {
+                if since.elapsed() >= SETTLE {
+                    self.resizing = None;
+                    self.size = want;
+                    self.restart(pos_ms);
+                }
+            }
+            _ => self.resizing = Some((want, Instant::now())),
+        }
+        self.wake.request_repaint_after(SETTLE);
+    }
+
+    /// O quadro do ponto sob o dedo, enquanto a barra é arrastada. Um de cada vez:
+    /// abrir outro vídeo a cada pixel nunca mostraria nenhum.
+    pub fn scrub(&mut self, to_ms: u64) -> Option<ColorImage> {
+        if self.shown_ms.is_none() {
+            match self.rx.as_ref().map(|rx| rx.try_recv()) {
+                Some(Ok(f)) => {
+                    self.shown_ms = Some(f.at_ms);
+                    self.stats.shown += 1;
+                    return Some(f.image);
+                }
+                Some(Err(TryRecvError::Empty)) if self.born.elapsed() < PATIENCE => return None,
+                _ => {}
+            }
+        }
+        if to_ms.abs_diff(self.shown_ms.unwrap_or(self.start_ms)) > SCRUB_STEP_MS {
+            self.restart(to_ms);
+        }
+        None
     }
 
     /// O quadro novo para `pos_ms`, ou `None` se o que está na tela ainda vale.
@@ -226,7 +282,13 @@ impl ClipVideo {
     fn behind(&self, newest: Option<u64>, pos_ms: u64) -> bool {
         match newest {
             Some(at) => pos_ms > at + TOO_LATE_MS,
-            None => self.born.elapsed() > PATIENCE && pos_ms > self.start_ms + TOO_LATE_MS,
+            // Sem quadro ainda: ou o relógio andou mais que o tempo, e foi um salto, ou
+            // o ffmpeg demorou demais.
+            None => {
+                let waited = self.born.elapsed();
+                let late = pos_ms.saturating_sub(self.start_ms + TOO_LATE_MS);
+                late > 0 && (waited > PATIENCE || late > waited.as_millis() as u64)
+            }
         }
     }
 
@@ -237,9 +299,16 @@ impl ClipVideo {
     }
 }
 
+/// O menor tamanho que cobre `shown`. Uma sobra de até 5% não se nota.
+fn size_for(shown: egui::Vec2) -> usize {
+    let covers = |(w, h): &(u32, u32)| *w as f32 >= shown.x * 0.95 && *h as f32 >= shown.y * 0.95;
+    SIZES.iter().position(covers).unwrap_or(LARGEST)
+}
+
 fn spawn(
     ffmpeg: &Path,
     clip: &Clip,
+    (max_w, max_h): (u32, u32),
     from_ms: u64,
     wake: egui::Context,
 ) -> std::io::Result<Receiver<Frame>> {
@@ -251,7 +320,7 @@ fn spawn(
     }
     let filter = format!(
         "fps={num}/{den}:start_time=0,\
-         scale='min({MAX_W},iw)':'min({MAX_H},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+         scale='min({max_w},iw)':'min({max_h},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
     );
     // PPM leva o tamanho em cada quadro: vídeo de celular girado chega certo.
     cmd.arg("-i").arg(&clip.path).args(["-map", "0:V:0", "-an", "-sn", "-vf", &filter]);
@@ -302,7 +371,8 @@ fn read_ppm(r: &mut impl BufRead) -> Option<ColorImage> {
         }
     }
     let [w, h, _] = head;
-    if w == 0 || h == 0 || w > MAX_W as usize || h > MAX_H as usize {
+    let (max_w, max_h) = SIZES[LARGEST];
+    if w == 0 || h == 0 || w > max_w as usize || h > max_h as usize {
         return None;
     }
     let mut rgb = vec![0u8; w * h * 3];
@@ -330,6 +400,8 @@ mod tests {
             start_ms,
             shown_ms: None,
             born: Instant::now(),
+            size: LARGEST,
+            resizing: None,
             stats: Stats::default(),
         };
         (tx, v)
@@ -380,6 +452,36 @@ mod tests {
     }
 
     #[test]
+    fn scrubbing_waits_for_one_picture_before_asking_for_another() {
+        let (tx, mut v) = video(10_000);
+        assert!(v.scrub(20_000).is_none());
+        assert_eq!(v.start_ms, 10_000, "ainda esperando o primeiro quadro");
+        tx.send(frame(10_000)).unwrap();
+        assert!(v.scrub(20_000).is_some());
+        v.scrub(10_020);
+        assert_eq!(v.start_ms, 10_000);
+        v.scrub(20_000);
+        assert_eq!((v.start_ms, v.shown_ms), (20_000, None));
+
+        // Soltar longe do que estava abrindo não espera por ele.
+        let (_tx, mut v) = video(10_000);
+        v.advance(11_000);
+        assert_eq!(v.stats.restarts, 0);
+        v.advance(40_000);
+        assert_eq!((v.stats.restarts, v.start_ms), (1, 40_000));
+    }
+
+    #[test]
+    fn decodes_the_smallest_size_that_covers_the_screen() {
+        let s = |w, h| SIZES[size_for(egui::vec2(w, h))];
+        assert_eq!(s(612.0, 344.0), (640, 360));
+        assert_eq!(s(660.0, 371.0), (640, 360));
+        assert_eq!(s(1000.0, 562.0), (960, 540));
+        assert_eq!(s(394.0, 700.0), (1280, 720), "em pé, manda a altura");
+        assert_eq!(s(2560.0, 1440.0), (1280, 720));
+    }
+
+    #[test]
     fn reads_what_ffmpeg_says_about_the_file() {
         let text = "Input #0, mov,mp4, from 'a.mp4':\n  Duration: 00:03:25.48, start: 0.000000, bitrate: 1 kb/s\n  \
             Stream #0:0(und): Video: h264 (High), yuv420p(tv, bt709), 1920x1080 [SAR 1:1 DAR 16:9], 23.98 fps, 23.98 tbr\n  \
@@ -425,9 +527,9 @@ mod tests {
         assert_eq!(c.fps, (30_000, 1001));
         assert!(c.duration_ms.abs_diff(12_000) < 100, "{c:?}");
 
-        let mut v = ClipVideo::new(ffmpeg.into(), c, 0, &egui::Context::default());
+        let mut v = ClipVideo::new(ffmpeg.into(), c, 0, egui::vec2(1280.0, 720.0), &egui::Context::default());
         let mut grays = Vec::new();
-        // Início, adiante, para trás e o ponto exato de uma troca de segundo.
+        // Início, adiante, para trás e em volta de uma troca de segundo.
         for pos in [500, 7_500, 2_500, 9_050, 8_950] {
             let since = Instant::now();
             let mut last = None;
@@ -444,6 +546,28 @@ mod tests {
         for (got, want) in grays.iter().zip(expected) {
             assert!((got - want).abs() <= 6, "{grays:?} x {expected:?}");
         }
+        // Arrastar mostra o quadro do ponto, e soltar ali aproveita o vídeo já aberto.
+        let mut gray = None;
+        let since = Instant::now();
+        while gray.is_none() && since.elapsed() < Duration::from_secs(5) {
+            gray = v.scrub(5_500).map(|i| i.pixels()[0].r() as i32);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!((gray.unwrap() - 110).abs() <= 6, "{gray:?}");
+        let before = v.stats.restarts;
+        assert!(v.advance(5_520).is_none());
+        assert_eq!(v.stats.restarts, before);
+        // Janela menor: depois de assentar, os quadros vêm menores.
+        v.fit(egui::vec2(612.0, 344.0), 5_520);
+        std::thread::sleep(SETTLE);
+        v.fit(egui::vec2(612.0, 344.0), 5_520);
+        let since = Instant::now();
+        let mut small = None;
+        while small.is_none() && since.elapsed() < Duration::from_secs(5) {
+            small = v.advance(5_520);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(small.unwrap().resolution(), [640, 360]);
         assert!(probe(ffmpeg, &dir.path().join("nada.mp4")) == Err(Refused::Unreadable));
     }
 }

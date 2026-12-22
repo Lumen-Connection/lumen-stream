@@ -93,6 +93,7 @@ pub struct Music {
     showing: Option<Showing>,
     /// Clipe de cada música que tem um.
     clips: HashMap<i64, Clip>,
+    kept_clips: std::collections::HashSet<i64>,
 
     pub scan: Arc<Mutex<ScanState>>,
     ingesting: Arc<AtomicBool>,
@@ -161,6 +162,7 @@ impl Music {
             sleep_at: None,
             showing: None,
             clips: HashMap::new(),
+            kept_clips: Default::default(),
             scan: Arc::default(),
             ingesting: Arc::default(),
             ingest_epoch: u64::MAX,
@@ -437,6 +439,40 @@ impl Music {
         }
     }
 
+    /// Se o clipe da música atual fica fora da limpeza por espaço.
+    pub fn clip_kept(&self) -> bool {
+        self.queue.current.is_some_and(|id| self.kept_clips.contains(&id))
+    }
+
+    pub fn keep_clip(&mut self, keep: bool) {
+        let Some(id) = self.queue.current else { return };
+        self.lib.keep_clip(id, keep);
+        if keep { self.kept_clips.insert(id) } else { self.kept_clips.remove(&id) };
+    }
+
+    /// Faz os clipes baixados caberem em `limit` bytes, tirando os vistos há mais
+    /// tempo. `fresh` acabou de chegar e, como o que está tocando, não sai.
+    /// Devolve quantos foram para a Lixeira.
+    pub fn trim_clips(&mut self, limit: u64, fresh: &Path) -> usize {
+        let uses = self.lib.clip_uses();
+        let playing = self.clip().map(|c| c.path.clone());
+        let stored = clip_search::files().into_iter().filter_map(|path| {
+            let bytes = path.metadata().ok()?.len();
+            let mine = || uses.iter().filter(|u| u.1 == path);
+            let seen_at = mine().map(|u| u.2).max().unwrap_or(0);
+            let keep = mine().any(|u| u.3) || path == fresh || playing.as_ref() == Some(&path);
+            Some(clip_search::Stored { bytes, seen_at, keep, path })
+        });
+        let out = clip_search::excess(stored.collect(), limit);
+        for (id, ..) in uses.iter().filter(|u| out.contains(&u.1)) {
+            self.lib.remove_clip(*id);
+            self.clips.remove(id);
+        }
+        let n = out.len();
+        clip_search::trash(out);
+        n
+    }
+
     /// Apaga tudo que o app baixou de clipes. Vídeos do computador ficam.
     pub fn forget_downloaded_clips(&mut self) {
         if self.clip().is_some_and(|c| clip_search::is_ours(&c.path)) {
@@ -458,6 +494,7 @@ impl Music {
         let (track, synced) = (t.id, clip.matches(t.duration_ms.max(0) as u64));
         let back_ms = self.position_ms();
         self.link_clip(track, clip.clone());
+        self.lib.clip_seen(track);
         self.swap_source(if synced { back_ms } else { 0 }, |m| {
             m.showing = Some(Showing { track, clip, synced, back_ms });
         });
@@ -665,6 +702,7 @@ impl Music {
         self.playlists = self.lib.playlists();
         self.members = self.lib.memberships();
         self.clips = self.lib.clips();
+        self.kept_clips = self.lib.clip_uses().into_iter().filter(|u| u.3).map(|u| u.0).collect();
         let index = &self.index;
         self.queue.retain(|id| index.contains_key(&id));
         if self.queue.current.is_some_and(|id| !self.index.contains_key(&id)) {

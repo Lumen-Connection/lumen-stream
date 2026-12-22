@@ -145,6 +145,9 @@ pub struct Config {
     /// Procurar clipes no YouTube, sempre a pedido. Desligada, o botão nem aparece ativo.
     #[serde(default = "default_true")]
     pub clip_search: bool,
+    /// Espaço para os clipes baixados, em GB. Zero = sem limite.
+    #[serde(default = "default_clip_limit")]
+    pub clip_limit_gb: u32,
     #[serde(default)]
     pub queue_panel: bool,
     /// Equalizador e normalização de volume.
@@ -158,6 +161,10 @@ pub struct Config {
     /// Versão que o usuário mandou pular — o aviso não volta para ela.
     #[serde(default)]
     pub skipped_version: String,
+}
+
+fn default_clip_limit() -> u32 {
+    2
 }
 
 fn default_palette_dark() -> String {
@@ -366,6 +373,7 @@ impl Default for Config {
             auto_library: true,
             sync_enabled: false,
             clip_search: true,
+            clip_limit_gb: default_clip_limit(),
             queue_panel: false,
             sound: Default::default(),
             auto_check_updates: true,

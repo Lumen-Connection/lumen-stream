@@ -217,12 +217,21 @@ impl Library {
                 file_path TEXT NOT NULL,
                 duration_ms INTEGER NOT NULL,
                 fps_num INTEGER NOT NULL,
-                fps_den INTEGER NOT NULL
+                fps_den INTEGER NOT NULL,
+                seen_at INTEGER NOT NULL DEFAULT 0,
+                keep INTEGER NOT NULL DEFAULT 0
             );",
         )?;
         // Bancos criados antes de existir a opção de fixar.
         if conn.prepare("SELECT pinned_at FROM playlists LIMIT 0").is_err() {
             conn.execute_batch("ALTER TABLE playlists ADD COLUMN pinned_at INTEGER NOT NULL DEFAULT 0")?;
+        }
+        // Idem para o limite de espaço dos clipes.
+        if conn.prepare("SELECT seen_at, keep FROM clips LIMIT 0").is_err() {
+            conn.execute_batch(
+                "ALTER TABLE clips ADD COLUMN seen_at INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE clips ADD COLUMN keep INTEGER NOT NULL DEFAULT 0",
+            )?;
         }
         Ok(Library { conn })
     }
@@ -633,9 +642,28 @@ impl Library {
 
     pub fn set_clip(&self, track: i64, c: &Clip) {
         self.write(
-            "INSERT OR REPLACE INTO clips (track_id, file_path, duration_ms, fps_num, fps_den) VALUES (?1,?2,?3,?4,?5)",
-            params![track, c.path.to_string_lossy(), c.duration_ms as i64, c.fps.0, c.fps.1],
+            "INSERT OR REPLACE INTO clips (track_id, file_path, duration_ms, fps_num, fps_den, seen_at) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![track, c.path.to_string_lossy(), c.duration_ms as i64, c.fps.0, c.fps.1, now_ms()],
         );
+    }
+
+    /// Não mexe em `epoch`: nenhuma tela mostra isto.
+    pub fn clip_seen(&self, track: i64) {
+        self.conn.execute("UPDATE clips SET seen_at = ?1 WHERE track_id = ?2", [now_ms(), track]).ok();
+    }
+
+    pub fn keep_clip(&self, track: i64, keep: bool) {
+        self.write("UPDATE clips SET keep = ?1 WHERE track_id = ?2", [keep as i64, track]);
+    }
+
+    /// Música, arquivo, última vez visto e se é para manter.
+    pub fn clip_uses(&self) -> Vec<(i64, std::path::PathBuf, i64, bool)> {
+        let Ok(mut stmt) = self.conn.prepare("SELECT track_id, file_path, seen_at, keep FROM clips") else {
+            return Vec::new();
+        };
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?.into(), r.get(2)?, r.get::<_, i64>(3)? != 0)))
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
     }
 
     pub fn remove_clip(&self, track: i64) {
@@ -779,8 +807,25 @@ mod tests {
         let c = Clip::fake("/clipes/é.mp4", 1234);
         lib.set_clip(id, &c);
         assert_eq!(lib.clips().get(&id), Some(&c));
+        lib.keep_clip(id, true);
+        let uses = lib.clip_uses();
+        assert!(uses[0].2 > 0 && uses[0].3, "{uses:?}");
         lib.remove_track(id);
         assert!(lib.clips().is_empty());
+    }
+
+    #[test]
+    fn clips_from_before_the_space_limit_gain_the_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE clips (track_id INTEGER PRIMARY KEY, file_path TEXT NOT NULL, duration_ms INTEGER NOT NULL,
+                fps_num INTEGER NOT NULL, fps_den INTEGER NOT NULL);
+             INSERT INTO clips VALUES (7, '/a.mp4', 1000, 25, 1);",
+        )
+        .unwrap();
+        let lib = Library::init(conn).unwrap();
+        assert_eq!(lib.clip_uses(), [(7, "/a.mp4".into(), 0, false)]);
+        assert_eq!(lib.clips().len(), 1);
     }
 
     #[test]

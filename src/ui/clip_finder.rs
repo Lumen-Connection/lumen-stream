@@ -108,6 +108,17 @@ pub fn tick(app: &mut App) {
     let (track, title) = (f.track, f.title.clone());
     app.clip_finder = None;
     app.music.link_clip(track, clip.clone());
+    if app.config.clip_limit_gb > 0 {
+        let n = app.music.trim_clips((app.config.clip_limit_gb as u64) << 30, &clip.path);
+        if n > 0 {
+            let text = if pt(app) {
+                format!("Para abrir espaço, {n} clipe(s) antigo(s) foram para a Lixeira")
+            } else {
+                format!("To make room, {n} old video(s) went to the Recycle Bin")
+            };
+            app.toast(text, false);
+        }
+    }
     if app.music.queue.current == Some(track) && app.player_ui.fullscreen {
         app.music.show_clip(clip);
     } else {
@@ -188,6 +199,7 @@ enum Act {
     Search,
     File,
     Unlink,
+    Keep(bool),
     Download(String),
     Browse(String),
     Cancel,
@@ -197,6 +209,8 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
     let p = pt(app);
     let known = app.music.known_clip().map(|c| c.path.clone());
     let online = app.config.clip_search;
+    let mut kept = app.music.clip_kept();
+    let limited = app.config.clip_limit_gb > 0;
     let ready = app.engine.is_some();
     let Some(f) = app.clip_finder.as_ref().filter(|f| f.visible) else { return };
     let current = app.music.queue.current == Some(f.track);
@@ -232,6 +246,13 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
                     sources(ui, p, online && ready, tr(p, "Procurar no YouTube", "Search YouTube"), &mut act);
                     if known.is_some() && current {
                         ui.add_space(6.0);
+                        if limited && known.as_ref().is_some_and(|k| clip_search::is_ours(k)) {
+                            let label = tr(p, "Manter este clipe quando faltar espaço", "Keep this video when space runs out");
+                            if theme::check(ui, &mut kept, label).changed() {
+                                act = Some(Act::Keep(kept));
+                            }
+                            ui.add_space(6.0);
+                        }
                         let tip = tr(p, "Se o app baixou o vídeo, ele vai para a Lixeira. Um arquivo seu não é apagado.", "If the app downloaded the video, it goes to the Recycle Bin. Your own file is never deleted.");
                         if ui.add(theme::ghost_button(tr(p, "Tirar o clipe desta música", "Remove this song's video"))).on_hover_text(tip).clicked() {
                             act = Some(Act::Unlink);
@@ -291,6 +312,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
             app.clip_finder = None;
             app.music.forget_clip();
         }
+        Some(Act::Keep(keep)) => app.music.keep_clip(keep),
         Some(Act::Download(id)) => start_download(app, ctx, id),
         Some(Act::Browse(url)) => {
             open::that(url).ok();
@@ -371,6 +393,23 @@ pub fn settings_card(app: &mut App, ui: &mut Ui) {
             "A busca só acontece quando você clica em procurar, nunca ao ouvir. Desligada, só vale vídeo do computador, e os clipes já baixados continuam tocando.",
             "A search only happens when you click search, never while listening. Turned off, only videos on this computer can be used, and downloaded ones keep playing.",
         ));
+        ui.label(tr(p, "Espaço para os clipes baixados", "Space for downloaded videos"));
+        ui.horizontal_wrapped(|ui| {
+            for gb in [1, 2, 5, 0] {
+                let label = if gb == 0 { tr(p, "Sem limite", "No limit").to_string() } else { format!("{gb} GB") };
+                if ui.add(theme::choice(label, app.config.clip_limit_gb == gb)).clicked() {
+                    app.config.clip_limit_gb = gb;
+                    app.config.save();
+                }
+            }
+        });
+        if app.config.clip_limit_gb > 0 {
+            note(ui, tr(
+                p,
+                "Conferido a cada clipe baixado: os vistos há mais tempo vão para a Lixeira. Dá para manter um clipe na janela dele.",
+                "Checked on each download: the ones watched longest ago go to the Recycle Bin. You can keep a video from its own window.",
+            ));
+        }
         let u = &mut app.clip_usage;
         if u.read_at.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
             (u.count, u.bytes) = clip_search::usage();

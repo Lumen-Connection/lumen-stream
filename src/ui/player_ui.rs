@@ -708,16 +708,34 @@ fn clip_switch(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// O quadro do clipe para o ponto em que o som está.
+/// O maior tamanho com a proporção de `size` que cabe em `area`.
+fn fit_in(area: Rect, size: Vec2) -> Vec2 {
+    size * (area.width() / size.x).min(area.height() / size.y)
+}
+
+/// O quadro do clipe para o ponto em que o som está, ou para onde a barra é arrastada.
 fn clip_view(app: &mut App, ui: &Ui, area: Rect) {
     let Some(clip) = app.music.clip().cloned() else { return };
     let pos = app.music.position_ms();
     if app.player_ui.clip.as_ref().is_none_or(|s| s.video.path() != clip.path) {
         let Some(ffmpeg) = app.engine.as_ref().map(|e| e.ffmpeg_path().to_path_buf()) else { return };
-        app.player_ui.clip = Some(Screen { video: ClipVideo::new(ffmpeg, clip, pos, ui.ctx()), texture: None });
+        // Até o primeiro quadro, supõe-se 16:9.
+        let shown = fit_in(area, vec2(16.0, 9.0)) * ui.ctx().pixels_per_point();
+        app.player_ui.clip = Some(Screen { video: ClipVideo::new(ffmpeg, clip, pos, shown, ui.ctx()), texture: None });
     }
+    let dragged = app.player_ui.seeking.map(|f| (f as f64 * app.music.duration_ms() as f64) as u64);
     let Some(screen) = app.player_ui.clip.as_mut() else { return };
-    if let Some(image) = screen.video.advance(pos) {
+    let image = match dragged {
+        Some(to) => screen.video.scrub(to),
+        None => {
+            if let Some(t) = &screen.texture {
+                let shown = fit_in(area, t.resolution_vec2()) * ui.ctx().pixels_per_point();
+                screen.video.fit(shown, pos);
+            }
+            screen.video.advance(pos)
+        }
+    };
+    if let Some(image) = image {
         match &mut screen.texture {
             Some(t) => t.set(image, egui::TextureOptions::LINEAR),
             None => screen.texture = Some(ui.ctx().load_texture("clipe", image, egui::TextureOptions::LINEAR)),
@@ -725,9 +743,8 @@ fn clip_view(app: &mut App, ui: &Ui, area: Rect) {
     }
     match &screen.texture {
         Some(t) => {
-            let size = t.resolution_vec2();
-            let k = (area.width() / size.x).min(area.height() / size.y);
-            widgets::paint_texture(ui.painter(), Rect::from_center_size(area.center(), size * k), 10, t.id(), Color32::WHITE);
+            let size = fit_in(area, t.resolution_vec2());
+            widgets::paint_texture(ui.painter(), Rect::from_center_size(area.center(), size), 10, t.id(), Color32::WHITE);
         }
         None => {
             let r = Rect::from_center_size(area.center(), Vec2::splat(28.0));
