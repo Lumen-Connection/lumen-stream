@@ -324,10 +324,16 @@ fn export(app: &mut App, ctx: &egui::Context, recap: &Recap, period: Period, p: 
 
     let screen = ctx.content_rect();
     let scale = ((screen.width() - 32.0) / CARD_W).min((screen.height() - 32.0) / CARD_H);
-    let card = Rect::from_center_size(screen.center(), vec2(CARD_W, CARD_H) * scale);
+    // Alinhado aos pixels da tela: o recorte não pega uma fresta do fundo.
+    let ppp = ctx.pixels_per_point();
+    let snap = |p: egui::Pos2| pos2((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
+    let free = Rect::from_center_size(screen.center(), vec2(CARD_W, CARD_H) * scale);
+    let card = Rect::from_min_max(snap(free.min), snap(free.max));
     egui::Area::new(egui::Id::unique("retrospectiva-export"))
         .order(egui::Order::Tooltip)
         .fixed_pos(screen.min)
+        // Sem esmaecer: a foto sairia com a tela de baixo aparecendo por trás.
+        .fade_in(false)
         .show(ctx, |ui| {
             // Engole os cliques e cobre a tela: nada por cima do cartão.
             ui.allocate_rect(screen, Sense::click_and_drag());
@@ -339,9 +345,10 @@ fn export(app: &mut App, ctx: &egui::Context, recap: &Recap, period: Period, p: 
     // Um quadro para o cartão assentar (fontes novas neste tamanho), depois a foto.
     state.frames = state.frames.saturating_add(1);
     if state.frames == 2 {
-        let (out, ppp, wake) = (state.shot.clone(), ctx.pixels_per_point(), ctx.clone());
+        let (out, wake) = (state.shot.clone(), ctx.clone());
         ctx.request_screenshot(move |full: Arc<ColorImage>| {
-            *out.lock().unwrap() = Some(full.region(&card, Some(ppp)));
+            // A folga cobre o erro de conta: o recorte trunca para baixo.
+            *out.lock().unwrap() = Some(full.region(&card.translate(vec2(0.01, 0.01)), Some(ppp)));
             wake.request_repaint();
         });
     }
@@ -412,6 +419,8 @@ pub fn home_banner(app: &mut App, ui: &mut Ui, p: bool) {
         ui.set_min_width(ui.available_width());
         ui.set_max_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
+            // A linha nasce da altura do botão, para o texto ficar centrado com ele.
+            ui.set_row_height(ui.spacing().interact_size.y.max(34.0));
             ui.label(RichText::new(heading).font(theme::bold_id(15.0)));
             ui.label(RichText::new(format!("{} · {}", listened(recap.ms), totals(&recap, p))).color(theme::text_muted()));
             if ui.add(theme::ghost_button(tr(p, "Abrir", "Open"))).clicked() {
