@@ -4,6 +4,8 @@
 //! as telas usam. Todo trabalho pesado roda em threads com conexão própria ao
 //! banco; a tela relê quando `library::epoch` muda.
 
+pub mod clip;
+pub mod clip_search;
 pub mod covers;
 pub mod import;
 pub mod legacy;
@@ -22,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use clip::Clip;
 use covers::{Art, Covers};
 use library::{Library, Playlist, SavedPlayback, Track};
 use media::{Key, MediaKeys, NowPlaying};
@@ -45,6 +48,16 @@ pub enum ScanState {
         total: usize,
     },
     Done(scan::ScanResult),
+}
+
+/// Clipe tocando no lugar da música.
+struct Showing {
+    track: i64,
+    clip: Clip,
+    /// Mesma gravação: música e clipe dividem o ponto.
+    synced: bool,
+    /// Onde a música parou, quando não dividem.
+    back_ms: u64,
 }
 
 pub enum Notice {
@@ -77,6 +90,10 @@ pub struct Music {
     failures: u32,
     saved_at: Instant,
     pub sleep_at: Option<Instant>,
+    showing: Option<Showing>,
+    /// Clipe de cada música que tem um.
+    clips: HashMap<i64, Clip>,
+    kept_clips: std::collections::HashSet<i64>,
 
     pub scan: Arc<Mutex<ScanState>>,
     ingesting: Arc<AtomicBool>,
@@ -143,6 +160,9 @@ impl Music {
             failures: 0,
             saved_at: Instant::now(),
             sleep_at: None,
+            showing: None,
+            clips: HashMap::new(),
+            kept_clips: Default::default(),
             scan: Arc::default(),
             ingesting: Arc::default(),
             ingest_epoch: u64::MAX,
@@ -202,7 +222,26 @@ impl Music {
     }
 
     pub fn duration_ms(&self) -> u64 {
+        if let Some(s) = &self.showing {
+            return s.clip.duration_ms;
+        }
         self.current().map_or(0, |t| t.duration_ms.max(0) as u64)
+    }
+
+    /// Clipe tocando agora.
+    pub fn clip(&self) -> Option<&Clip> {
+        self.showing.as_ref().map(|s| &s.clip)
+    }
+
+    /// Clipe já escolhido para a música atual.
+    pub fn known_clip(&self) -> Option<&Clip> {
+        self.clips.get(&self.queue.current?)
+    }
+
+    /// Posição na música, que é o que a letra segue e o que a sessão guarda.
+    /// `None` num clipe de outra duração, onde os tempos não se correspondem.
+    pub fn song_position_ms(&self) -> Option<u64> {
+        self.showing.as_ref().is_none_or(|s| s.synced).then(|| self.position_ms())
     }
 
     pub fn can_play(&self) -> bool {
@@ -378,18 +417,127 @@ impl Music {
         }
     }
 
+    /// Guarda qual é o clipe da música.
+    pub fn link_clip(&mut self, track: i64, clip: Clip) {
+        if self.clips.get(&track) != Some(&clip) {
+            self.lib.set_clip(track, &clip);
+            self.clips.insert(track, clip);
+        }
+    }
+
+    /// Desfaz a ligação da música atual com o clipe. O arquivo só vai para a Lixeira
+    /// se foi o app que baixou e nenhuma outra música o usa.
+    pub fn forget_clip(&mut self) {
+        let Some(id) = self.queue.current else { return };
+        if self.showing.as_ref().is_some_and(|s| s.track == id) {
+            self.hide_clip();
+        }
+        let Some(c) = self.clips.remove(&id) else { return };
+        self.lib.remove_clip(id);
+        if !self.clips.values().any(|o| o.path == c.path) {
+            clip_search::trash(vec![c.path]);
+        }
+    }
+
+    /// Se o clipe da música atual fica fora da limpeza por espaço.
+    pub fn clip_kept(&self) -> bool {
+        self.queue.current.is_some_and(|id| self.kept_clips.contains(&id))
+    }
+
+    pub fn keep_clip(&mut self, keep: bool) {
+        let Some(id) = self.queue.current else { return };
+        self.lib.keep_clip(id, keep);
+        if keep { self.kept_clips.insert(id) } else { self.kept_clips.remove(&id) };
+    }
+
+    /// Faz os clipes baixados caberem em `limit` bytes, tirando os vistos há mais
+    /// tempo. `fresh` acabou de chegar e, como o que está tocando, não sai.
+    /// Devolve quantos foram para a Lixeira.
+    pub fn trim_clips(&mut self, limit: u64, fresh: &Path) -> usize {
+        let uses = self.lib.clip_uses();
+        let playing = self.clip().map(|c| c.path.clone());
+        let stored = clip_search::files().into_iter().filter_map(|path| {
+            let bytes = path.metadata().ok()?.len();
+            let mine = || uses.iter().filter(|u| u.1 == path);
+            let seen_at = mine().map(|u| u.2).max().unwrap_or(0);
+            let keep = mine().any(|u| u.3) || path == fresh || playing.as_ref() == Some(&path);
+            Some(clip_search::Stored { bytes, seen_at, keep, path })
+        });
+        let out = clip_search::excess(stored.collect(), limit);
+        for (id, ..) in uses.iter().filter(|u| out.contains(&u.1)) {
+            self.lib.remove_clip(*id);
+            self.clips.remove(id);
+        }
+        let n = out.len();
+        clip_search::trash(out);
+        n
+    }
+
+    /// Apaga tudo que o app baixou de clipes. Vídeos do computador ficam.
+    pub fn forget_downloaded_clips(&mut self) {
+        if self.clip().is_some_and(|c| clip_search::is_ours(&c.path)) {
+            self.hide_clip();
+        }
+        let ours: Vec<i64> =
+            self.clips.iter().filter(|(_, c)| clip_search::is_ours(&c.path)).map(|(id, _)| *id).collect();
+        for id in ours {
+            self.lib.remove_clip(id);
+            self.clips.remove(&id);
+        }
+        clip_search::trash(clip_search::files());
+    }
+
+    /// Troca a música pelo clipe dela, com o som do próprio clipe.
+    pub fn show_clip(&mut self, clip: Clip) {
+        self.hide_clip();
+        let Some(t) = self.current() else { return };
+        let (track, synced) = (t.id, clip.matches(t.duration_ms.max(0) as u64));
+        let back_ms = self.position_ms();
+        self.link_clip(track, clip.clone());
+        self.lib.clip_seen(track);
+        self.swap_source(if synced { back_ms } else { 0 }, |m| {
+            m.showing = Some(Showing { track, clip, synced, back_ms });
+        });
+    }
+
+    /// Volta à música: do mesmo ponto, ou de onde ela tinha parado.
+    pub fn hide_clip(&mut self) {
+        let Some(s) = &self.showing else { return };
+        let at = if s.synced { self.position_ms() } else { s.back_ms };
+        self.swap_source(at, |m| m.showing = None);
+    }
+
+    /// Muda o arquivo que toca sem mudar se está tocando nem contar outra escuta.
+    fn swap_source(&mut self, at: u64, change: impl FnOnce(&mut Self)) {
+        let (playing, counted) = (self.is_playing(), self.counted);
+        change(self);
+        if playing {
+            self.load_current(at);
+            self.counted = counted;
+        } else {
+            if let Some(p) = &self.player {
+                p.stop();
+            }
+            self.resume_at = Some(at);
+            self.publish_state();
+        }
+    }
+
     fn load_current(&mut self, from_ms: u64) {
         let Some(t) = self.current().cloned() else { return };
+        if self.showing.as_ref().is_some_and(|s| s.track != t.id) {
+            self.showing = None;
+        }
         let Some(p) = &self.player else {
             self.resume_at = Some(from_ms);
             return;
         };
         self.resume_at = None;
         self.counted = from_ms > COUNTS_AFTER_MS;
-        p.load(Path::new(&t.path), from_ms);
+        p.load(self.showing.as_ref().map_or(Path::new(&t.path), |s| &s.clip.path), from_ms);
         self.prepare_next();
         if let Some(m) = &self.media {
-            m.set_track(now_playing(&t));
+            m.set_track(NowPlaying { duration_ms: self.duration_ms(), ..now_playing(&t) });
         }
         self.publish_state();
         self.save();
@@ -398,7 +546,7 @@ impl Music {
     /// Solta o arquivo enquanto `work` o reescreve. Gravar uma capa empurra o áudio
     /// para a frente, e quem estivesse lendo tocaria lixo. Depois segue de onde estava.
     pub fn with_file_free<R>(&mut self, path: &str, work: impl FnOnce() -> R) -> R {
-        let loaded = self.resume_at.is_none() && self.current().is_some_and(|t| t.path == path);
+        let loaded = self.resume_at.is_none() && self.showing.is_none() && self.current().is_some_and(|t| t.path == path);
         let (at, playing) = (self.position_ms(), self.is_playing());
         if loaded {
             if let Some(p) = &self.player {
@@ -498,6 +646,12 @@ impl Music {
 
     fn on_failure(&mut self, error: String) {
         let Some(t) = self.current().cloned() else { return };
+        // O problema é do clipe: a música continua boa.
+        if let Some(s) = self.showing.take() {
+            crate::applog::error(&format!("não tocou o clipe: {error}"));
+            self.notices.lock().unwrap().push(Notice::Playback { title: t.title, error });
+            return self.load_current(s.back_ms);
+        }
         crate::applog::error(&format!("não tocou {}: {error}", t.path));
         let missing = !Path::new(&t.path).exists();
         if missing {
@@ -547,6 +701,8 @@ impl Music {
         self.index = self.tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
         self.playlists = self.lib.playlists();
         self.members = self.lib.memberships();
+        self.clips = self.lib.clips();
+        self.kept_clips = self.lib.clip_uses().into_iter().filter(|u| u.3).map(|u| u.0).collect();
         let index = &self.index;
         self.queue.retain(|id| index.contains_key(&id));
         if self.queue.current.is_some_and(|id| !self.index.contains_key(&id)) {
@@ -555,6 +711,7 @@ impl Music {
             }
             self.queue.current = None;
             self.resume_at = None;
+            self.showing = None;
         }
     }
 
@@ -562,7 +719,9 @@ impl Music {
         self.saved_at = Instant::now();
         self.lib.save_playback(&SavedPlayback {
             track: self.queue.current,
-            position_ms: self.position_ms() as i64,
+            position_ms: self
+                .song_position_ms()
+                .unwrap_or_else(|| self.showing.as_ref().map_or(0, |s| s.back_ms)) as i64,
             volume: self.volume,
             muted: self.muted,
             shuffle: self.queue.shuffle,

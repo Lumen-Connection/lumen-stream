@@ -10,6 +10,7 @@ pub fn render(app: &mut App, root: &mut egui::Ui) {
         crate::ui::player_ui::render_fullscreen(app, root);
         return render_overlays(app, ctx);
     }
+    app.player_ui.stop_clip_video();
     let full = root.max_rect();
     root.painter().rect_filled(full, egui::CornerRadius::ZERO, theme::bg_app());
     app.backdrop = app.config.art_background
@@ -69,6 +70,7 @@ fn render_overlays(app: &mut App, ctx: &egui::Context) {
     render_command_palette(app, ctx);
     crate::ui::tag_editor::render(app, ctx);
     crate::ui::lrc_editor::render(app, ctx);
+    crate::ui::clip_finder::render(app, ctx);
     render_tags_dialog(app, ctx);
     render_confirm_clear(app, ctx);
     render_confirm_delete(app, ctx);

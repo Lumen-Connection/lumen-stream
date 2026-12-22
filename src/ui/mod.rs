@@ -22,6 +22,7 @@ pub mod video_tab;
 pub mod appearance;
 pub mod library_tab;
 pub mod music_settings;
+pub mod clip_finder;
 pub mod player_ui;
 pub mod sidebar;
 pub mod skins;

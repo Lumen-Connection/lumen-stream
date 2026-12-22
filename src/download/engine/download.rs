@@ -18,7 +18,7 @@ use super::{kill_tree, wait_for_stop, DownloadEngine};
 /// costumam passar. Só entra nas tentativas seguintes a um 403.
 const YOUTUBE_PLAYER_CLIENT_FALLBACK: &str = "youtube:player_client=default,android,tv";
 
-fn apply_youtube_player_fallback(cmd: &mut tokio::process::Command, url: &str) {
+pub(super) fn apply_youtube_player_fallback(cmd: &mut tokio::process::Command, url: &str) {
     if is_youtube_url(url) {
         cmd.arg("--extractor-args").arg(YOUTUBE_PLAYER_CLIENT_FALLBACK);
     }

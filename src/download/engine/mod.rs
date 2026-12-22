@@ -6,6 +6,7 @@ use std::time::Duration;
 
 mod audio_tags;
 mod binaries;
+mod clip;
 mod convert;
 mod download;
 mod fs_utils;
@@ -42,6 +43,8 @@ pub struct DownloadEngine {
     /// PIDs dos yt-dlp em andamento — para matar a árvore (yt-dlp + ffmpeg filho)
     /// ao cancelar/parar/fechar, evitando processos órfãos que travam o app.
     dl_pids: Mutex<Vec<u32>>,
+    /// O mesmo, para os clipes das músicas.
+    clip_pids: Mutex<Vec<u32>>,
 }
 
 impl DownloadEngine {
@@ -62,6 +65,7 @@ impl DownloadEngine {
             preview_cache: Mutex::new(HashMap::new()),
             net: Mutex::new(NetStats::default()),
             dl_pids: Mutex::new(Vec::new()),
+            clip_pids: Mutex::new(Vec::new()),
         })
     }
 

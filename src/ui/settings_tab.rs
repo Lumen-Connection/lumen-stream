@@ -54,6 +54,8 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
         Section::Sound => crate::ui::sound_card::render(app, ui),
         Section::Library => ui.columns(ncols, |cols| {
             crate::ui::music_settings::library_card(app, ctx, &mut cols[0]);
+            cols[0].add_space(16.0);
+            crate::ui::clip_finder::settings_card(app, &mut cols[0]);
             if ncols == 1 {
                 cols[0].add_space(16.0);
             }

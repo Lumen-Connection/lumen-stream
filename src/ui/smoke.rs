@@ -557,3 +557,119 @@ fn volume_controls_shape_the_settings_from_the_player_button() {
     h.app.config.sound = Default::default();
     h.app.music.set_sound(Default::default());
 }
+
+#[test]
+fn the_clip_takes_the_place_of_the_song_and_gives_it_back() {
+    use crate::music::clip::Clip;
+    let dir = tempfile::tempdir().unwrap();
+    let same = dir.path().join("igual.mp4");
+    std::fs::write(&same, "x").unwrap();
+    let mut h = Harness::new();
+    // O banco é dividido: outros testes deixam faixas sem duração nele.
+    let ids: Vec<i64> = h.app.music.tracks.iter().filter(|t| t.duration_ms == 200_000).map(|t| t.id).take(3).collect();
+    h.app.music.play_all(ids, "Teste");
+    h.app.player_ui.fullscreen = true;
+    h.app.music.seek(60_000);
+
+    // Outra duração: o clipe começa do início e a música volta de onde parou.
+    h.app.music.show_clip(Clip::fake("/nada/longo.mp4", 260_000));
+    assert_eq!((h.app.music.position_ms(), h.app.music.duration_ms()), (0, 260_000));
+    assert_eq!(h.app.music.song_position_ms(), None, "a letra não segue outro tempo");
+    h.app.music.seek(230_000);
+    assert_eq!(h.app.music.position_ms(), 230_000, "o limite é o do clipe");
+    for size in [vec2(1440.0, 860.0), vec2(700.0, 450.0)] {
+        h.size = size;
+        h.frame(vec![]);
+        let texts = h.frame(vec![]);
+        assert!(has(&texts, "Clipe") && has(&texts, "Música") && has(&texts, "4:20"), "{texts:?}");
+    }
+    h.size = vec2(1440.0, 860.0);
+    let at = h.find("Música");
+    h.click(at, PointerButton::Primary);
+    assert!(h.app.music.clip().is_none());
+    assert_eq!((h.app.music.position_ms(), h.app.music.duration_ms()), (60_000, 200_000));
+
+    // Mesma gravação: o ponto é um só. E o clipe escolhido volta com um clique.
+    h.app.music.show_clip(Clip::fake(&same.to_string_lossy(), 200_900));
+    h.app.music.seek(90_000);
+    h.app.music.hide_clip();
+    assert_eq!(h.app.music.position_ms(), 90_000);
+    let at = h.find("Clipe");
+    h.click(at, PointerButton::Primary);
+    assert_eq!(h.app.music.clip().map(|c| c.duration_ms), Some(200_900));
+
+    h.app.music.next();
+    assert!(h.app.music.clip().is_none() && h.app.music.known_clip().is_none());
+
+    // A ligação fica no banco, e tirá-la não apaga um arquivo da pessoa.
+    h.app.music.prev();
+    crate::music::library::bump();
+    h.frame(vec![]);
+    assert_eq!(h.app.music.known_clip().map(|c| c.duration_ms), Some(200_900));
+    h.app.music.forget_clip();
+    crate::music::library::bump();
+    h.frame(vec![]);
+    assert!(h.app.music.known_clip().is_none() && same.exists());
+}
+
+#[test]
+fn looking_for_a_clip_sends_nothing_before_the_click() {
+    use crate::music::clip::Clip;
+    use crate::music::clip_search::{Found, Kind};
+    use crate::ui::clip_finder;
+    let mut h = Harness::new();
+    let ids: Vec<i64> = h.app.music.tracks.iter().filter(|t| t.duration_ms == 200_000).map(|t| t.id).skip(5).take(2).collect();
+    let track = ids[0];
+    h.app.music.play_all(ids, "Teste");
+    h.app.player_ui.fullscreen = true;
+    let artist = h.app.music.current().unwrap().artist.clone();
+
+    let at = h.find("Clipe");
+    let texts = h.click(at, PointerButton::Primary);
+    assert!(h.app.clip_finder.as_ref().unwrap().asked_nothing(), "abrir a janela não pesquisa");
+    assert!(has(&texts, "Procurar no YouTube") && has(&texts, &format!("“{artist} - ")) && has(&texts, "official video”"), "{texts:?}");
+    // Desligada, nem sem querer.
+    h.app.config.clip_search = false;
+    let at = h.find("Procurar no YouTube");
+    let texts = h.click(at, PointerButton::Primary);
+    assert!(h.app.clip_finder.as_ref().unwrap().asked_nothing() && has(&texts, "está desligada"));
+    h.app.config.clip_search = true;
+
+    let found = |i: usize| Found {
+        id: format!("id{i}"),
+        title: format!("Vídeo {i} com um título comprido o bastante para ser cortado na linha"),
+        channel: "Canal".into(),
+        duration_ms: 201_000,
+        kind: Kind::Clip,
+    };
+    h.app.clip_finder.as_mut().unwrap().show_results((0..6).map(found).collect());
+    for size in [vec2(700.0, 450.0), vec2(1440.0, 860.0)] {
+        h.size = size;
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let texts = h.frame(vec![]);
+        assert!(has(&texts, "Vídeo 0") && has(&texts, "Baixar") && has(&texts, "3:21"), "{texts:?}");
+        assert!(texts.iter().all(|(_, r)| r.right() <= size.x + 1.0), "{texts:?}");
+    }
+
+    // Fechar durante o download só esconde; o botão mostra quanto falta.
+    h.app.clip_finder.as_mut().unwrap().show_progress(0.43);
+    assert!(clip_finder::close(&mut h.app) && !clip_finder::close(&mut h.app));
+    h.frame(vec![]);
+    assert!(has(&h.frame(vec![]), "Clipe 43%"));
+    h.app.clip_finder.as_mut().unwrap().finish(Clip::fake("/nada/baixado.mp4", 201_000));
+    clip_finder::tick(&mut h.app);
+    assert!(h.app.clip_finder.is_none() && h.app.music.clip().is_some(), "pronto, toma o lugar da capa");
+
+    // Trocou de música antes do fim: guarda, mas não interrompe a outra.
+    h.app.music.forget_clip();
+    clip_finder::open(&mut h.app);
+    h.app.music.next();
+    h.app.clip_finder.as_mut().unwrap().finish(Clip::fake("/nada/baixado.mp4", 201_000));
+    clip_finder::tick(&mut h.app);
+    assert!(h.app.music.clip().is_none());
+    h.app.music.prev();
+    assert_eq!(h.app.music.queue.current, Some(track));
+    assert!(h.app.music.known_clip().is_some());
+    h.app.music.forget_clip();
+}

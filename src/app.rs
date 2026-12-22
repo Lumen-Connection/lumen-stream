@@ -16,6 +16,8 @@ pub struct App {
     pub music: crate::music::Music,
     pub lib: crate::ui::library_tab::LibraryUi,
     pub player_ui: crate::ui::player_ui::PlayerUi,
+    pub clip_finder: Option<crate::ui::clip_finder::Finder>,
+    pub clip_usage: crate::ui::clip_finder::Usage,
     pub appearance: crate::ui::appearance::AppearanceUi,
     pub settings_section: crate::ui::settings_tab::Section,
     pub sync: Option<crate::sync::SyncServer>,
@@ -367,6 +369,8 @@ impl App {
             music,
             lib: Default::default(),
             player_ui: Default::default(),
+            clip_finder: None,
+            clip_usage: Default::default(),
             appearance: Default::default(),
             settings_section: Default::default(),
             sync: None,
@@ -541,6 +545,7 @@ impl App {
         let ffmpeg = self.engine.as_ref().map(|e| e.ffmpeg_path().to_path_buf());
         self.music.tick(ctx, ffmpeg.as_deref(), self.config.auto_library);
         self.music.attach_media(frame, ctx);
+        crate::ui::clip_finder::tick(self);
         self.pump_queue();
 
         if self.config.accent_from_cover {
@@ -2150,7 +2155,9 @@ impl App {
             self.go(tab);
         }
 
-        if escape && self.player_ui.fullscreen {
+        if escape && crate::ui::clip_finder::close(self) {
+            // Fechou só a janela do clipe.
+        } else if escape && self.player_ui.fullscreen {
             self.player_ui.fullscreen = false;
         } else if escape && !self.lib.selected.is_empty() {
             self.lib.selected.clear();
@@ -2296,6 +2303,9 @@ impl eframe::App for App {
         // senão processos órfãos seguram os pipes e travam o encerramento do app.
         if let Some(eng) = &self.engine {
             eng.kill_downloads();
+        }
+        if let Some(eng) = &self.engine {
+            eng.kill_clips();
         }
         // Download comum interrompido pelo fechamento: remove os .part órfãos.
         // Gravação de live fica no disco — os .part são a única cópia dos dados
