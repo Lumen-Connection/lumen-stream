@@ -4,8 +4,12 @@
 //! O nome vai junto na linha, então o registro continua valendo se a música sair
 //! da biblioteca. Fica só neste computador.
 
+use std::collections::{HashMap, HashSet};
+
+use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use rusqlite::params;
 
+use super::import::fold;
 use super::library::{Library, now_ms};
 
 /// Menos que isto (um clique e já trocou) não vira registro.
@@ -81,6 +85,166 @@ impl Library {
     }
 }
 
+// ----------------------------------------------------------- retrospectiva
+
+/// Quantos entram em cada lista de mais ouvidos.
+pub const TOP: usize = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Period {
+    Month { year: i32, month: u32 },
+    Year { year: i32 },
+}
+
+impl Period {
+    pub fn month_of(ms: i64) -> Self {
+        let d = Local.timestamp_millis_opt(ms).earliest().unwrap_or_else(Local::now);
+        Period::Month { year: d.year(), month: d.month() }
+    }
+
+    pub fn year(self) -> i32 {
+        match self {
+            Period::Month { year, .. } | Period::Year { year } => year,
+        }
+    }
+
+    /// O período anterior (`-1`) ou o seguinte (`1`).
+    pub fn step(self, by: i32) -> Self {
+        match self {
+            Period::Year { year } => Period::Year { year: year + by },
+            Period::Month { year, month } => {
+                let n = year * 12 + month as i32 - 1 + by;
+                Period::Month { year: n.div_euclid(12), month: n.rem_euclid(12) as u32 + 1 }
+            }
+        }
+    }
+
+    /// Do primeiro instante ao primeiro do período seguinte, no fuso daqui.
+    pub fn bounds(self) -> (i64, i64) {
+        let start = |p: Period| {
+            let (year, month) = match p {
+                Period::Month { year, month } => (year, month),
+                Period::Year { year } => (year, 1),
+            };
+            NaiveDate::from_ymd_opt(year, month, 1)
+                .and_then(|d| d.and_hms_opt(0, 0, 0))
+                .and_then(|d| Local.from_local_datetime(&d).earliest())
+                .map_or(0, |d| d.timestamp_millis())
+        };
+        (start(self), start(self.step(1)))
+    }
+}
+
+/// Uma linha do histórico.
+#[derive(Clone, Debug, Default)]
+pub struct Play {
+    pub track: i64,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub ms: i64,
+    pub plays: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Top {
+    pub name: String,
+    /// Artista da música ou do álbum; vazio se o álbum tem vários.
+    pub artist: String,
+    pub plays: i64,
+    pub ms: i64,
+    /// A faixa mais recente com este nome, para poder tocar.
+    pub track: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Recap {
+    pub ms: i64,
+    pub plays: i64,
+    /// Músicas diferentes que contaram ao menos uma vez.
+    pub songs: usize,
+    pub tracks: Vec<Top>,
+    pub artists: Vec<Top>,
+    pub albums: Vec<Top>,
+}
+
+/// Soma as escutas que têm a mesma chave; `None` fica de fora da lista.
+fn rank(rows: &[Play], key: impl Fn(&Play) -> Option<(String, String, String)>) -> Vec<Top> {
+    let mut groups: HashMap<String, Top> = HashMap::new();
+    for r in rows {
+        let Some((key, name, artist)) = key(r) else { continue };
+        let g = groups.entry(key).or_insert_with(|| Top {
+            name: name.clone(),
+            artist: artist.clone(),
+            plays: 0,
+            ms: 0,
+            track: r.track,
+        });
+        if fold(&g.artist) != fold(&artist) {
+            g.artist.clear();
+        }
+        g.plays += r.plays;
+        g.ms += r.ms;
+        g.track = r.track;
+    }
+    let mut list: Vec<Top> = groups.into_values().filter(|t| t.plays > 0).collect();
+    list.sort_by(|a, b| (b.plays, b.ms, &a.name).cmp(&(a.plays, a.ms, &b.name)));
+    list
+}
+
+pub fn summarize(rows: &[Play]) -> Recap {
+    let counted: HashSet<(String, String)> =
+        rows.iter().filter(|r| r.plays > 0).map(|r| (fold(&r.title), fold(&r.artist))).collect();
+    let mut tracks = rank(rows, |r| {
+        Some((format!("{}\0{}", fold(&r.title), fold(&r.artist)), r.title.clone(), r.artist.clone()))
+    });
+    let mut artists = rank(rows, |r| {
+        (!r.artist.is_empty()).then(|| (fold(&r.artist), r.artist.clone(), r.artist.clone()))
+    });
+    let mut albums = rank(rows, |r| {
+        (!r.album.is_empty()).then(|| (fold(&r.album), r.album.clone(), r.artist.clone()))
+    });
+    for list in [&mut tracks, &mut artists, &mut albums] {
+        list.truncate(TOP);
+    }
+    Recap {
+        ms: rows.iter().map(|r| r.ms).sum(),
+        plays: rows.iter().map(|r| r.plays).sum(),
+        songs: counted.len(),
+        tracks,
+        artists,
+        albums,
+    }
+}
+
+impl Library {
+    pub fn plays_between(&self, from: i64, to: i64) -> Vec<Play> {
+        let Ok(mut stmt) = self.conn.prepare(
+            "SELECT track_id, title, artist, album, listened_ms, plays FROM plays \
+             WHERE played_at >= ?1 AND played_at < ?2 ORDER BY played_at, id",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map([from, to], |r| {
+            Ok(Play {
+                track: r.get(0)?,
+                title: r.get(1)?,
+                artist: r.get(2)?,
+                album: r.get(3)?,
+                ms: r.get(4)?,
+                plays: r.get(5)?,
+            })
+        })
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    /// Quando o histórico começa.
+    pub fn first_play_at(&self) -> Option<i64> {
+        self.conn.query_row("SELECT MIN(played_at) FROM plays", [], |r| r.get(0)).ok().flatten()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +283,56 @@ mod tests {
         l.count();
         l.save(&lib);
         assert_eq!(rows(&lib), [("Um".into(), "Banda".into(), 40_000, 1)]);
+    }
+
+    #[test]
+    fn periods_walk_across_years_and_cover_whole_months() {
+        let jan = Period::Month { year: 2027, month: 1 };
+        assert_eq!(jan.step(-1), Period::Month { year: 2026, month: 12 });
+        assert_eq!(jan.step(-1).step(1), jan);
+        assert_eq!(Period::Year { year: 2026 }.step(1), Period::Year { year: 2027 });
+        let (from, to) = jan.step(-1).bounds();
+        assert_eq!(to, jan.bounds().0);
+        assert_eq!((to - from) / (24 * 60 * 60 * 1000), 31);
+        assert_eq!(Period::month_of(from), jan.step(-1));
+        assert_eq!(Period::month_of(to - 1), jan.step(-1));
+    }
+
+    #[test]
+    fn the_recap_counts_time_and_ranks_by_plays() {
+        let row = |title: &str, artist: &str, album: &str, ms, plays| Play {
+            track: 1,
+            title: title.into(),
+            artist: artist.into(),
+            album: album.into(),
+            ms,
+            plays,
+        };
+        let rows = [
+            row("Um", "Banda", "Disco", 100, 1),
+            row("um", "BANDA", "Disco", 100, 1),
+            row("Dois", "Banda", "Disco", 300, 1),
+            row("Três", "Outra", "Disco", 900, 0),
+            row("Solta", "", "", 50, 3),
+        ];
+        let r = summarize(&rows);
+        assert_eq!((r.ms, r.plays, r.songs), (1450, 6, 3));
+        let names = |l: &[Top]| l.iter().map(|t| (t.name.clone(), t.plays)).collect::<Vec<_>>();
+        assert_eq!(names(&r.tracks), [("Solta".into(), 3), ("Um".into(), 2), ("Dois".into(), 1)]);
+        assert_eq!(names(&r.artists), [("Banda".into(), 3)], "quem só foi pulado não entra");
+        assert_eq!(names(&r.albums), [("Disco".into(), 3)]);
+        assert_eq!(r.albums[0].artist, "", "álbum de vários artistas");
+    }
+
+    #[test]
+    fn plays_are_read_by_period() {
+        let (lib, id) = lib();
+        assert_eq!(lib.first_play_at(), None);
+        for at in [10, 20, 30] {
+            lib.add_play(id, at, 1_000, 1);
+        }
+        assert_eq!(lib.plays_between(20, 30).len(), 1);
+        assert_eq!(lib.first_play_at(), Some(10));
     }
 
     #[test]

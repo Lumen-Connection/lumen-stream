@@ -30,6 +30,7 @@ pub struct Strings {
     pub nav_achievements: &'static str,
     pub nav_settings: &'static str,
     pub nav_help: &'static str,
+    pub nav_recap: &'static str,
 
     pub download: &'static str,
     pub home_title: &'static str,
@@ -289,6 +290,7 @@ static PT: Strings = Strings {
     nav_achievements: "Conquistas",
     nav_settings: "Configurações",
     nav_help: "Ajuda",
+    nav_recap: "Retrospectiva",
 
     download: "Download",
     home_title: concat!("Boas-vindas ao ", brand!()),
@@ -492,6 +494,7 @@ static EN: Strings = Strings {
     nav_achievements: "Achievements",
     nav_settings: "Settings",
     nav_help: "Help",
+    nav_recap: "Recap",
 
     download: "Download",
     home_title: concat!("Welcome to ", brand!()),

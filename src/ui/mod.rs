@@ -13,6 +13,7 @@ pub mod i18n;
 pub mod music_tab;
 pub mod palettes;
 pub mod queue_tab;
+pub mod recap_tab;
 pub mod settings_tab;
 pub mod stats_tab;
 pub mod theme;

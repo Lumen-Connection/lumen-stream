@@ -691,3 +691,52 @@ fn smart_playlists_open_from_the_playlists_screen() {
     h.app.go(Tab::Playlists);
     assert!(h.app.lib.open_smart.is_none());
 }
+
+#[test]
+fn the_recap_is_reached_from_home_and_exports_the_card() {
+    let mut h = Harness::new();
+    // O banco é o mesmo entre os testes: começa de um histórico conhecido.
+    h.app.music.lib.conn.execute("DELETE FROM plays", []).unwrap();
+    h.app.go(Tab::Home);
+    h.frame(vec![]);
+    assert!(!has(&h.frame(vec![]), "retrospectiva"), "sem histórico, sem faixa no Início");
+
+    let id = h.app.music.tracks.iter().find(|t| t.title == "Faixa 3").unwrap().id;
+    let now = crate::music::library::now_ms();
+    h.app.music.lib.add_play(id, now, 125_000, 1);
+    h.app.music.lib.add_play(id, now, 125_000, 1);
+    h.frame(vec![]);
+    let open = h.find("Abrir");
+    let texts = h.click(open, PointerButton::Primary);
+    assert_eq!(h.app.active_tab, Tab::Recap);
+    for expected in ["Faixa 3", "Artista 3", "Álbum 3", "4 min", "2 reproduções · 1 música", "Salvar como PNG"] {
+        assert!(has(&texts, expected), "falta “{expected}”");
+    }
+
+    // Os dois idiomas, janela mínima e o ano.
+    h.size = vec2(700.0, 450.0);
+    h.app.config.lang = Lang::En;
+    h.app.recap.period = Some(crate::music::history::Period::Year { year: 2001 });
+    h.frame(vec![]);
+    assert!(has(&h.frame(vec![]), "Nothing played in this period"));
+    h.app.recap.period = None;
+    h.app.config.lang = Lang::Pt;
+    h.size = vec2(1280.0, 800.0);
+    h.frame(vec![]);
+
+    // Exportar: o cartão toma a tela e a foto é pedida à janela.
+    let save = h.find("Salvar como PNG");
+    h.click(save, PointerButton::Primary);
+    assert!(h.app.recap.exporting());
+    // Escape desiste sem abrir o diálogo de salvar.
+    let escape = Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    h.frame(vec![escape]);
+    h.frame(vec![]);
+    assert!(!h.app.recap.exporting());
+}
