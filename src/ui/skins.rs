@@ -31,7 +31,15 @@ pub enum Skin {
     RedHeist,
     /// Espada no traço do Volumen sobre um feixe de energia.
     Reactor,
+    /// Moto de neon diante de uma cidade à noite.
+    NightCity,
+    /// Máscara de bico na estepe.
+    SandPlague,
 }
+
+/// As duas cores de neon que acompanham o amarelo da cidade.
+const NEON_CYAN: Color32 = Color32::from_rgb(0x00, 0xe5, 0xff);
+const NEON_RED: Color32 = Color32::from_rgb(0xff, 0x2a, 0x6d);
 
 impl Skin {
     pub fn of(palette_id: &str) -> Option<Skin> {
@@ -40,6 +48,8 @@ impl Skin {
             "yellow-fog" => Some(Skin::YellowFog),
             "red-heist" => Some(Skin::RedHeist),
             "reactor" => Some(Skin::Reactor),
+            "night-city" => Some(Skin::NightCity),
+            "sand-plague" => Some(Skin::SandPlague),
             _ => None,
         }
     }
@@ -50,6 +60,8 @@ impl Skin {
             Skin::YellowFog => "yellow-fog",
             Skin::RedHeist => "red-heist",
             Skin::Reactor => "reactor",
+            Skin::NightCity => "night-city",
+            Skin::SandPlague => "sand-plague",
         }
     }
 
@@ -111,7 +123,17 @@ impl Skin {
         let part = vec2(rect.width() / (w * cover), rect.height() / (h * cover));
         let uv = Rect::from_center_size(pos2(0.5, 0.5), part);
         p.image(texture.id(), rect, uv, Color32::WHITE);
-        p.rect_filled(rect, CornerRadius::ZERO, k.bg.gamma_multiply(dim));
+        match self {
+            // Pouca cobertura: o amarelo é o que se quer ver. Mais à esquerda, onde se lê.
+            Skin::NightCity => side_fade(p, rect, k.bg.gamma_multiply(0.40), k.bg.gamma_multiply(0.10)),
+            // A arte já é escura; coberta como as outras, o vermelho sumiria.
+            Skin::SandPlague => {
+                p.rect_filled(rect, CornerRadius::ZERO, k.bg.gamma_multiply(0.25));
+            }
+            _ => {
+                p.rect_filled(rect, CornerRadius::ZERO, k.bg.gamma_multiply(dim));
+            }
+        }
         true
     }
 
@@ -156,6 +178,36 @@ impl Skin {
                 bar(2.5, k.accent);
                 bar(0.75, mix(k.accent, Color32::WHITE, 0.7));
             }
+            Skin::NightCity => {
+                // Blocos cortados em diagonal, como as barras da interface do jogo.
+                bar(0.5, NEON_RED.gamma_multiply(0.6));
+                let mut x = from;
+                while x < to {
+                    let end = (x + 8.0).min(to);
+                    let block = vec![pos2(x + 3.0, y - 4.0), pos2(end + 3.0, y - 4.0), pos2(end, y + 2.0), pos2(x, y + 2.0)];
+                    p.add(Shape::convex_polygon(block, k.accent, Stroke::NONE));
+                    let echo = Rect::from_min_max(pos2(x, y + 4.0), pos2((x + 5.0).min(to), y + 5.0));
+                    p.rect_filled(echo, CornerRadius::ZERO, NEON_CYAN);
+                    x += 11.0;
+                }
+                let head = Rect::from_min_max(pos2(to - 2.0, y - 7.0), pos2(to, y + 7.0));
+                p.rect_filled(head, CornerRadius::ZERO, NEON_CYAN);
+            }
+            Skin::SandPlague => {
+                // Pincelada de tinta, de espessura irregular, com as horas riscadas.
+                let steps = ((to - from) / 3.0).ceil() as usize;
+                for i in 0..steps {
+                    let x = from + i as f32 * 3.0;
+                    let half = 1.6 + (x * 0.21).sin().abs() * 1.6;
+                    let stroke = Rect::from_min_max(pos2(x, y - half), pos2((x + 3.2).min(to), y + half * 0.8));
+                    p.rect_filled(stroke, CornerRadius::same(1), k.accent);
+                }
+                let mut x = from + 14.0;
+                while x < to {
+                    p.line_segment([pos2(x + 1.5, y - 6.5), pos2(x - 1.5, y + 6.5)], Stroke::new(1.4_f32, k.text.gamma_multiply(0.75)));
+                    x += 22.0;
+                }
+            }
         }
     }
 
@@ -177,6 +229,19 @@ impl Skin {
             Skin::Reactor => {
                 p.add(Shape::closed_line(ring(at, 7.0, 6), line));
                 p.circle_filled(at, 2.0, k.accent);
+            }
+            Skin::NightCity => {
+                for side in [-1.0, 1.0] {
+                    let x = at.x + side * 6.0;
+                    let corner = vec![pos2(x - side * 3.5, at.y - 6.0), pos2(x, at.y - 6.0), pos2(x, at.y + 6.0), pos2(x - side * 3.5, at.y + 6.0)];
+                    p.add(Shape::line(corner, line));
+                }
+                p.circle_filled(at, 1.8, NEON_CYAN);
+            }
+            Skin::SandPlague => {
+                p.circle_stroke(at, 7.0, line);
+                p.line_segment([at, at + vec2(0.0, -5.5)], line);
+                p.line_segment([at, at + vec2(3.5, 2.0)], Stroke::new(1.5_f32, k.accent));
             }
         }
     }
@@ -271,6 +336,74 @@ impl Skin {
                 p.rect_filled(eye, CornerRadius::ZERO, k.bg);
                 p.line_segment([v(8.0, 0.0), v(19.0, 0.0)], pen(1.8, k.accent));
             }
+            Skin::NightCity => {
+                for (y, len) in [(-3.0, 9.0), (1.0, 14.0)] {
+                    p.line_segment([v(-15.0 - len, y), v(-15.0, y)], pen(1.3, NEON_RED));
+                }
+                for x in [-10.0, 11.0] {
+                    p.circle_filled(v(x, 5.0), 5.5 * s, k.bg);
+                    p.circle_stroke(v(x, 5.0), 5.5 * s, pen(2.0, k.text));
+                    p.circle_filled(v(x, 5.0), 1.5 * s, NEON_CYAN);
+                }
+                p.line_segment([v(11.0, 5.0), v(7.0, -4.0)], pen(1.8, k.text));
+                let body = vec![v(-13.0, -2.0), v(3.0, -7.0), v(10.0, -5.0), v(13.0, 1.0), v(4.0, 3.0), v(-7.0, 3.0)];
+                p.add(Shape::convex_polygon(body, k.accent, pen(1.2, k.bg)));
+                p.line_segment([v(3.0, -5.0), v(10.0, -2.5)], pen(1.8, NEON_CYAN));
+                p.line_segment([v(-9.0, 0.0), v(1.0, 0.0)], pen(1.0, k.bg));
+            }
+            Skin::SandPlague => {
+                let leather = mix(k.bg, k.text, 0.3);
+                let bone = mix(k.text, k.bg, 0.08);
+                p.circle_filled(v(-4.0, 0.0), 9.0 * s, leather);
+                let crown = Rect::from_min_max(v(-10.0, -14.0), v(2.0, -7.0));
+                p.rect_filled(crown, CornerRadius::same(2), leather);
+                p.line_segment([v(-16.0, -7.0), v(8.0, -7.0)], pen(2.6, leather));
+                p.line_segment([v(-10.0, -8.8), v(2.0, -8.8)], pen(1.4, k.accent));
+                let beak = vec![v(0.0, -4.5), v(8.0, -3.5), v(20.0, 7.5), v(0.0, 4.5)];
+                p.add(Shape::convex_polygon(beak, bone, pen(1.0, k.bg)));
+                p.line_segment([v(6.0, 0.0), v(14.0, 4.5)], pen(0.8, leather));
+                p.circle_filled(v(-1.0, -2.0), 3.2 * s, k.bg);
+                p.circle_stroke(v(-1.0, -2.0), 3.2 * s, pen(1.4, k.accent));
+            }
+        }
+    }
+
+    /// Moldura por cima do fundo, tanto do desenho quanto da imagem da pessoa.
+    pub fn paint_overlay(self, p: &Painter, rect: Rect, k: &Colors) {
+        let p = p.with_clip_rect(rect.intersect(p.clip_rect()));
+        let inner = rect.shrink(6.0);
+        if self == Skin::SandPlague {
+            plague_frame(&p, rect, k);
+        }
+        if self != Skin::NightCity {
+            return;
+        }
+        // Varredura de tela.
+        let mut y = rect.min.y;
+        while y < rect.max.y {
+            p.rect_filled(Rect::from_min_size(pos2(rect.min.x, y), vec2(rect.width(), 1.0)), CornerRadius::ZERO, Color32::from_black_alpha(34));
+            y += 4.0;
+        }
+        for (corner, dx, dy) in [
+            (inner.left_top(), 1.0, 1.0),
+            (inner.right_top(), -1.0, 1.0),
+            (inner.left_bottom(), 1.0, -1.0),
+            (inner.right_bottom(), -1.0, -1.0),
+        ] {
+            let bracket = vec![corner + vec2(dx * 28.0, 0.0), corner, corner + vec2(0.0, dy * 28.0)];
+            p.add(Shape::line(bracket, Stroke::new(2.0_f32, k.accent.gamma_multiply(0.8))));
+        }
+        // Régua no alto e código de barras embaixo.
+        for n in 0..24 {
+            let x = rect.center().x - 96.0 + n as f32 * 8.0;
+            let tall = if n % 6 == 0 { 8.0 } else { 4.0 };
+            p.line_segment([pos2(x, inner.min.y), pos2(x, inner.min.y + tall)], Stroke::new(1.0_f32, NEON_RED.gamma_multiply(0.7)));
+        }
+        let mut x = inner.min.x + 40.0;
+        for wide in [3.0, 1.0, 1.0, 4.0, 2.0, 1.0, 3.0, 1.0, 2.0, 5.0, 1.0, 2.0] {
+            let stripe = Rect::from_min_size(pos2(x, inner.max.y - 9.0), vec2(wide, 9.0));
+            p.rect_filled(stripe, CornerRadius::ZERO, NEON_CYAN.gamma_multiply(0.55));
+            x += wide + 2.0;
         }
     }
 
@@ -343,6 +476,67 @@ impl Skin {
                 let core = pos2(rect.max.x - w * 0.12, rect.max.y - h * 0.14);
                 for (r, width, alpha) in [(0.11, 2.0, 0.22), (0.17, 10.0, 0.06), (0.23, 1.0, 0.16)] {
                     p.add(Shape::closed_line(ring(core, h * r, 6), Stroke::new(width, tint(alpha))));
+                }
+            }
+            Skin::NightCity => {
+                // Sol cortado em fatias atrás dos prédios.
+                let sun = pos2(rect.max.x - w * 0.22, rect.max.y - h * 0.46);
+                p.circle_filled(sun, h * 0.2, NEON_RED.gamma_multiply(0.10));
+                for n in 0..5 {
+                    let top = sun.y + h * 0.034 * n as f32;
+                    let cut = Rect::from_min_size(pos2(sun.x - h * 0.2, top), vec2(h * 0.4, 2.0 + n as f32));
+                    p.rect_filled(cut, CornerRadius::ZERO, k.bg);
+                }
+                for (i, (x, wide, tall)) in SKYLINE.into_iter().enumerate() {
+                    let base = Rect::from_min_max(
+                        pos2(rect.min.x + w * x, rect.max.y - h * tall),
+                        pos2(rect.min.x + w * (x + wide), rect.max.y),
+                    );
+                    p.rect_filled(base, CornerRadius::ZERO, tint(0.05));
+                    p.line_segment([base.left_top(), base.right_top()], Stroke::new(1.5_f32, tint(0.3)));
+                    let color = if i % 2 == 0 { NEON_CYAN } else { NEON_RED };
+                    let mut y = base.min.y + 10.0;
+                    while y < base.max.y - 6.0 {
+                        let window = Rect::from_min_size(pos2(base.center().x - 2.0, y), vec2(4.0, 2.0));
+                        p.rect_filled(window, CornerRadius::ZERO, color.gamma_multiply(0.3));
+                        y += 16.0;
+                    }
+                }
+            }
+            Skin::SandPlague => {
+                let center = pos2(rect.max.x - w * 0.2, rect.min.y + h * 0.42);
+                let r = h * 0.4;
+                p.circle_filled(center, r, tint(0.10));
+                p.circle_filled(center, r * 0.7, k.bg.gamma_multiply(0.75));
+                p.circle_stroke(center, r, Stroke::new(3.0_f32, tint(0.35)));
+                p.circle_stroke(center, r * 0.93, Stroke::new(1.0_f32, tint(0.3)));
+                let polar = |turn: f32, x: f32, y: f32| {
+                    center + egui::emath::Rot2::from_angle(turn * TAU) * vec2(x, y) * (r / 14.0)
+                };
+                for n in 0..60 {
+                    let turn = n as f32 / 60.0;
+                    let from = if n % 5 == 0 { -13.0 } else { -13.5 };
+                    p.line_segment([polar(turn, 0.0, from), polar(turn, 0.0, -14.0)], Stroke::new(1.0_f32, tint(0.3)));
+                }
+                for (hour, numeral) in ROMAN.into_iter().enumerate() {
+                    let turn = hour as f32 / 12.0;
+                    let mut x = -numeral.chars().map(glyph_width).sum::<f32>() / 2.0;
+                    for letter in numeral.chars() {
+                        for [x0, y0, x1, y1] in glyph(letter) {
+                            let ends = [polar(turn, x + x0, *y0 + 1.0), polar(turn, x + x1, *y1 + 1.0)];
+                            p.line_segment(ends, Stroke::new(2.0_f32, tint(0.45)));
+                        }
+                        x += glyph_width(letter);
+                    }
+                }
+                p.line_segment([center, polar(-0.09, 0.0, -9.0)], Stroke::new(3.0_f32, tint(0.3)));
+                p.line_segment([center, polar(0.31, 0.0, -6.5)], Stroke::new(4.0_f32, tint(0.3)));
+                // Capim da estepe, sempre igual: o desenho não pode tremer.
+                for n in 0..(w / 9.0) as usize {
+                    let root = pos2(rect.min.x + n as f32 * 9.0, rect.max.y);
+                    let tall = 16.0 + (n as f32 * 2.3).sin().abs() * 26.0;
+                    let lean = (n as f32 * 1.7).sin() * 9.0;
+                    p.line_segment([root, root + vec2(lean, -tall)], Stroke::new(1.0_f32, tint(0.22)));
                 }
             }
         }
@@ -470,6 +664,54 @@ pub fn banner_heading(ui: &mut Ui, text: &str, size: f32, k: &Colors) -> bool {
     true
 }
 
+/// Título em maiúsculas com as cores separadas, como num sinal com defeito.
+/// Devolve `false`, sem desenhar, quando não cabe numa linha só.
+pub fn glitch_heading(ui: &mut Ui, text: &str, size: f32, k: &Colors) -> bool {
+    let font = crate::ui::theme::bold_id(size);
+    let upper = text.to_uppercase();
+    let layout = |ui: &Ui, color: Color32| ui.painter().layout_no_wrap(upper.clone(), font.clone(), color);
+    let front = layout(ui, k.text);
+    let box_size = front.size() + vec2(34.0, 16.0);
+    if box_size.x > ui.available_width() {
+        return false;
+    }
+    let cyan = layout(ui, NEON_CYAN);
+    let red = layout(ui, NEON_RED);
+    let (rect, resp) = ui.allocate_exact_size(box_size, Sense::hover());
+    let p = ui.painter();
+    let at = rect.min + vec2(16.0, 0.0);
+    let under = rect.min.y + front.size().y + 4.0;
+    let wide = front.size().x;
+    let end = at.x + wide;
+    // Marcador vermelho na margem, etiqueta e cantoneira.
+    p.rect_filled(Rect::from_min_max(rect.min + vec2(0.0, 3.0), pos2(rect.min.x + 5.0, under + 8.0)), CornerRadius::ZERO, NEON_RED);
+    let tag = vec![pos2(end + 8.0, under), pos2(end + 18.0, under), pos2(end + 12.0, under + 7.0), pos2(end + 2.0, under + 7.0)];
+    p.add(Shape::convex_polygon(tag, NEON_CYAN, Stroke::NONE));
+    p.galley(at + vec2(-2.5, 0.0), cyan, NEON_CYAN);
+    p.galley(at + vec2(2.5, 1.0), red, NEON_RED);
+    p.galley(at, front, k.text);
+    let bar = |x: f32, wide: f32, color: Color32| {
+        p.rect_filled(Rect::from_min_size(pos2(x, under), vec2(wide, 3.0)), CornerRadius::ZERO, color);
+    };
+    bar(at.x, wide.min(120.0), k.accent);
+    bar(at.x + wide.min(120.0) + 4.0, 8.0, k.accent);
+    p.line_segment([pos2(at.x, under + 7.0), pos2(end, under + 7.0)], Stroke::new(1.0_f32, NEON_RED.gamma_multiply(0.7)));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    true
+}
+
+/// Prédios do fundo: começo e largura em fração da largura, altura em fração da altura.
+const SKYLINE: [(f32, f32, f32); 8] = [
+    (0.52, 0.05, 0.22),
+    (0.58, 0.07, 0.38),
+    (0.66, 0.04, 0.29),
+    (0.71, 0.06, 0.52),
+    (0.78, 0.05, 0.33),
+    (0.84, 0.07, 0.44),
+    (0.92, 0.035, 0.60),
+    (0.96, 0.04, 0.26),
+];
+
 /// Fio horizontal que começa cheio e some.
 fn beam_line(p: &Painter, from: Pos2, length: f32, color: Color32) {
     let mut mesh = Mesh::default();
@@ -488,6 +730,137 @@ fn dim_for(img: &image::RgbaImage) -> f32 {
     let sum: u64 = img.pixels().map(|p| (p.0[0] as u64 * 3 + p.0[1] as u64 * 6 + p.0[2] as u64) / 10).sum();
     let mean = sum as f32 / (img.width() * img.height()).max(1) as f32 / 255.0;
     (0.2 + mean * 1.6).clamp(0.4, 0.76)
+}
+
+/// Bordas escurecidas, filete duplo, poeira e os doze dias marcados no pé.
+fn plague_frame(p: &Painter, rect: Rect, k: &Colors) {
+    let edge = Color32::from_black_alpha(190);
+    let deep = (rect.height() * 0.2).min(rect.width() * 0.2);
+    for (from, to, inward) in [
+        (rect.left_top(), rect.right_top(), vec2(0.0, deep)),
+        (rect.left_bottom(), rect.right_bottom(), vec2(0.0, -deep)),
+        (rect.left_top(), rect.left_bottom(), vec2(deep, 0.0)),
+        (rect.right_top(), rect.right_bottom(), vec2(-deep, 0.0)),
+    ] {
+        let mut mesh = Mesh::default();
+        mesh.colored_vertex(from, edge);
+        mesh.colored_vertex(to, edge);
+        mesh.colored_vertex(from + inward, Color32::TRANSPARENT);
+        mesh.colored_vertex(to + inward, Color32::TRANSPARENT);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        p.add(Shape::mesh(mesh));
+    }
+    for (shrink, alpha) in [(5.0, 0.75), (9.0, 0.35)] {
+        let line = Stroke::new(1.0_f32, k.accent.gamma_multiply(alpha));
+        p.rect_stroke(rect.shrink(shrink), CornerRadius::ZERO, line, StrokeKind::Inside);
+    }
+    for day in 0..12 {
+        let x = rect.center().x - 66.0 + day as f32 * 12.0;
+        let base = rect.max.y - 10.0;
+        let tick = Stroke::new(2.0_f32, k.text.gamma_multiply(0.45));
+        p.line_segment([pos2(x, base), pos2(x + 2.0, base - 8.0)], tick);
+    }
+    for n in 0..50 {
+        let at = pos2(
+            rect.min.x + rect.width() * (n as f32 * 0.618).fract(),
+            rect.min.y + rect.height() * (n as f32 * 0.414).fract(),
+        );
+        p.circle_filled(at, 0.8 + (n % 3) as f32 * 0.5, k.text.gamma_multiply(0.14));
+    }
+}
+
+/// Título de cartaz antigo: mostrador ao lado, maiúsculas e uma pincelada vermelha.
+/// Devolve `false`, sem desenhar, quando não cabe numa linha só.
+pub fn clock_heading(ui: &mut Ui, text: &str, size: f32, k: &Colors) -> bool {
+    let format = egui::TextFormat {
+        font_id: crate::ui::theme::bold_id(size),
+        extra_letter_spacing: 2.0,
+        color: k.text,
+        ..Default::default()
+    };
+    let galley = ui.painter().layout_job(egui::text::LayoutJob::single_section(text.to_uppercase(), format));
+    let dial = size * 0.45;
+    let gap = dial * 2.0 + 10.0;
+    let box_size = galley.size() + vec2(gap + 4.0, 12.0);
+    if box_size.x > ui.available_width() {
+        return false;
+    }
+    let (rect, resp) = ui.allocate_exact_size(box_size, Sense::hover());
+    let p = ui.painter();
+    let (wide, tall) = (galley.size().x, galley.size().y);
+    let center = pos2(rect.min.x + dial + 2.0, rect.min.y + tall / 2.0);
+    let red = Stroke::new(2.5_f32, k.accent);
+    p.circle_stroke(center, dial, red);
+    p.line_segment([center, center + vec2(0.0, -dial * 0.75)], red);
+    p.line_segment([center, center + vec2(dial * 1.15, dial * 1.15)], red);
+    let at = pos2(rect.min.x + gap, rect.min.y);
+    p.galley(at + vec2(2.0, 2.0), galley.clone(), Color32::BLACK);
+    p.galley(at, galley, k.text);
+    let under = rect.min.y + tall + 4.0;
+    let brush = vec![pos2(at.x, under), pos2(at.x + wide * 0.96, under + 1.0), pos2(at.x + wide + 4.0, under + 3.0), pos2(at.x + 6.0, under + 5.0)];
+    p.add(Shape::convex_polygon(brush, k.accent, Stroke::NONE));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    true
+}
+
+/// Põe um contorno escuro em todo texto claro já desenhado nos painéis. Feito
+/// sobre as formas prontas, vale para qualquer aba sem mexer em nenhuma. Texto
+/// escuro (o dos botões amarelos) fica como está.
+pub fn outline_light_text(ctx: &egui::Context) {
+    ctx.graphics_mut(|g| {
+        let list = g.entry(egui::LayerId::background());
+        for i in 0..list.next_idx().0 {
+            list.mutate_shape(egui::layers::ShapeIdx(i), |clipped| outline(&mut clipped.shape));
+        }
+    });
+}
+
+fn outline(shape: &mut Shape) {
+    match shape {
+        Shape::Vec(shapes) => shapes.iter_mut().for_each(outline),
+        Shape::Text(text) => {
+            let set = text.galley.job.sections.first().map(|s| s.format.color);
+            let color = text.override_text_color.unwrap_or(match set {
+                Some(c) if c != Color32::PLACEHOLDER => c,
+                _ => text.fallback_color,
+            });
+            let [r, g, b, _] = color.to_array().map(u32::from);
+            if r * 3 + g * 6 + b < 1100 {
+                return;
+            }
+            let mut under = text.clone();
+            under.override_text_color = Some(Color32::from_black_alpha(170));
+            under.underline = Stroke::NONE;
+            let mut layers: Vec<Shape> = (0..8)
+                .map(|i| {
+                    let mut copy = under.clone();
+                    copy.pos += egui::emath::Rot2::from_angle(i as f32 / 8.0 * TAU) * vec2(1.3, 0.0);
+                    Shape::Text(copy)
+                })
+                .collect();
+            let mut front = text.clone();
+            // O cinza dos textos de apoio some no amarelo mesmo contornado.
+            if r.max(g).max(b) - r.min(g).min(b) < 60 {
+                front.override_text_color = Some(mix(color, Color32::WHITE, 0.65));
+            }
+            layers.push(Shape::Text(front));
+            *shape = Shape::Vec(layers);
+        }
+        _ => {}
+    }
+}
+
+/// Cobertura que muda de `left` para `right`.
+fn side_fade(p: &Painter, rect: Rect, left: Color32, right: Color32) {
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(rect.left_top(), left);
+    mesh.colored_vertex(rect.right_top(), right);
+    mesh.colored_vertex(rect.left_bottom(), left);
+    mesh.colored_vertex(rect.right_bottom(), right);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    p.add(Shape::mesh(mesh));
 }
 
 /// Feixe que nasce forte embaixo e some em cima.
@@ -561,7 +934,7 @@ mod tests {
     #[test]
     fn each_scene_belongs_to_one_built_in_theme_and_draws() {
         let skins: Vec<_> = BUILT_IN.iter().filter_map(|p| Skin::of(p.id).map(|s| (s, p.seed))).collect();
-        assert_eq!(skins.len(), 4, "um id de cenário não bate com o catálogo");
+        assert_eq!(skins.len(), 6, "um id de cenário não bate com o catálogo");
         assert_eq!(Skin::of(palettes::DEFAULT_DARK), None);
         let ctx = egui::Context::default();
         let out = ctx.run_ui(Default::default(), |ui| {
@@ -569,6 +942,7 @@ mod tests {
                 let k = Colors::from_seed(seed, None, false);
                 let p = ui.painter();
                 skin.paint_backdrop(p, Rect::from_min_size(Pos2::ZERO, vec2(700.0, 450.0)), &k);
+                skin.paint_overlay(p, Rect::from_min_size(Pos2::ZERO, vec2(700.0, 450.0)), &k);
                 skin.paint_trail(p, 0.0, 200.0, 20.0, &k);
                 skin.paint_goal(p, pos2(300.0, 20.0), &k);
                 skin.paint_traveler(p, pos2(200.0, 20.0), 1.0, &k);

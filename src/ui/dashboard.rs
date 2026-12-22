@@ -58,6 +58,10 @@ pub fn render(app: &mut App, root: &mut egui::Ui) {
             });
         });
 
+    // Sobre o amarelo do Cyberpunk, letra clara só se lê com contorno.
+    if own_image && app.skin() == Some(crate::ui::skins::Skin::NightCity) {
+        crate::ui::skins::outline_light_text(ctx);
+    }
     render_overlays(app, ctx);
 }
 
