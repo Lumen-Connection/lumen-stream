@@ -57,6 +57,9 @@ low memory use.
 - **Playlists**, pin the ones you want in the sidebar, likes, play queue with drag to reorder, shuffle, repeat and sleep timer
 - **Import playlists** from public Spotify or YouTube links, matching each song before downloading
 - **Synced lyrics** from embedded tags or `.lrc` files
+- **Gapless playback**, with an optional crossfade of up to 12 seconds
+- **Automatic playlists**: most played, recently added, forgotten likes and never played
+- **Recap** of your listening per month and year, with a card you can save as PNG
 - **Edit a song** and its **cover** right in the file: title, artist, album, genre, year, track, key and BPM
 - **Media keys** and system media controls, plus a full-screen player with a vinyl mode
 - **Music videos**: watch a song's video in the full-screen player, from a file or found on YouTube
@@ -83,7 +86,7 @@ low memory use.
 
 ### Privacy and safety
 - **Zero tracking.** No telemetry, analytics, or beacons of any kind
-- **Everything local.** History and settings live in SQLite and JSON under your user directory
+- **Everything local.** History (downloads and listening) and settings live in SQLite and JSON under your user directory
 - **Music videos are searched only on request.** The app shows the exact text before sending it to YouTube, and
   you can turn the search off
 - Interface available in **Portuguese and English**

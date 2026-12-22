@@ -37,7 +37,7 @@ pub fn render(app: &mut App, root: &mut egui::Ui) {
             }
             let tab = app.active_tab;
             // Um `id` por aba: cada uma lembra a própria rolagem.
-            let salt = (tab, app.lib.open_playlist, app.lib.group.clone());
+            let salt = (tab, app.lib.open_playlist, app.lib.open_smart, app.lib.group.clone());
             egui::ScrollArea::vertical().id_salt(salt).auto_shrink(false).show(ui, |ui| {
                 const MAX_W: f32 = 1240.0;
                 let w = ui.available_width();
@@ -455,6 +455,7 @@ pub fn render_tab_content(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui,
         Tab::Achievements => crate::ui::achievements_tab::render(app, ctx, ui),
         Tab::Settings => crate::ui::settings_tab::render(app, ctx, ui),
         Tab::Help => crate::ui::help_tab::render(app, ctx, ui),
+        Tab::Recap => crate::ui::recap_tab::render(app, ctx, ui),
     }
 }
 
@@ -474,6 +475,7 @@ fn tab_title(tab: Tab, s: &crate::ui::i18n::Strings) -> &'static str {
         Tab::Achievements => s.nav_achievements,
         Tab::Settings => s.nav_settings,
         Tab::Help => s.nav_help,
+        Tab::Recap => s.nav_recap,
     }
 }
 

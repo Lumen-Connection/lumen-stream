@@ -15,6 +15,7 @@ use crate::ui::dashboard;
 pub struct App {
     pub music: crate::music::Music,
     pub lib: crate::ui::library_tab::LibraryUi,
+    pub recap: crate::ui::recap_tab::RecapUi,
     pub player_ui: crate::ui::player_ui::PlayerUi,
     pub clip_finder: Option<crate::ui::clip_finder::Finder>,
     pub clip_usage: crate::ui::clip_finder::Usage,
@@ -172,6 +173,8 @@ pub enum Tab {
     Achievements,
     Settings,
     Help,
+    /// Sem lugar na barra lateral: chega-se pelo Início ou pela paleta.
+    Recap,
 }
 
 /// Ordem canônica das abas na barra lateral — fonte única usada pela navegação
@@ -210,6 +213,7 @@ impl Tab {
             Tab::Achievements => "achievements",
             Tab::Settings => "settings",
             Tab::Help => "help",
+            Tab::Recap => "recap",
         }
     }
     /// Abas disponíveis nesta plataforma. A aba Nuvem é exclusiva do Windows
@@ -236,6 +240,7 @@ impl Tab {
             "achievements" => Tab::Achievements,
             "settings" => Tab::Settings,
             "help" => Tab::Help,
+            "recap" => Tab::Recap,
             _ => Tab::Home,
         };
         if tab.visible() {
@@ -368,6 +373,7 @@ impl App {
         let mut app = App {
             music,
             lib: Default::default(),
+            recap: Default::default(),
             player_ui: Default::default(),
             clip_finder: None,
             clip_usage: Default::default(),
@@ -488,6 +494,7 @@ impl App {
     pub fn go(&mut self, tab: Tab) {
         self.active_tab = tab;
         self.lib.open_playlist = None;
+        self.lib.open_smart = None;
         self.lib.group = None;
         self.lib.search.clear();
         self.lib.selected.clear();

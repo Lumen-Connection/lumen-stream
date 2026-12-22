@@ -32,6 +32,7 @@ pub fn all_commands(pt: bool) -> Vec<(String, Cmd)> {
         go("\u{e67e}", if pt { "Conquistas" } else { "Achievements" }, Tab::Achievements),
         go("\u{e272}", if pt { "Configurações" } else { "Settings" }, Tab::Settings),
         go("\u{e3e8}", if pt { "Ajuda" } else { "Help" }, Tab::Help),
+        go(ic::CHART_BAR, if pt { "Retrospectiva" } else { "Recap" }, Tab::Recap),
         (
             format!("\u{e52e}  {}", if pt { "Atualizar yt-dlp" } else { "Update yt-dlp" }),
             Cmd::UpdateYtdlp,

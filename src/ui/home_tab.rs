@@ -16,6 +16,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
     hero(app, ctx, ui, pt);
     ui.add_space(20.0);
     quick_download(app, ui, pt);
+    crate::ui::recap_tab::home_banner(app, ui, pt);
 
     shelves(app, ui, pt);
 
