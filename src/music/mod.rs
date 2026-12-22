@@ -38,6 +38,9 @@ use scan::LyricLine;
 const SAVE_EVERY: Duration = Duration::from_secs(10);
 /// Uma escuta conta depois de 30 s, ou na metade em músicas curtas.
 const COUNTS_AFTER_MS: u64 = 30_000;
+/// Quanto antes do fim a próxima é entregue ao player. Cedo demais seguraria o
+/// arquivo aberto (atrapalha editar e apagar); tarde demais, ela não emenda.
+const PREPARE_AHEAD_MS: u64 = 10_000;
 /// Erros seguidos antes de desistir: com o HD externo desligado, sem isto o app
 /// passaria a lista inteira num piscar.
 const MAX_FAILURES: u32 = 4;
@@ -92,6 +95,8 @@ pub struct Music {
     counted: bool,
     /// Escuta em andamento, para o histórico.
     listening: Option<Listening>,
+    /// A próxima que o player já tem.
+    prepared: Option<i64>,
     failures: u32,
     saved_at: Instant,
     pub sleep_at: Option<Instant>,
@@ -163,6 +168,7 @@ impl Music {
             resume_at: saved.track.map(|_| saved.position_ms.max(0) as u64),
             counted: true,
             listening: None,
+            prepared: None,
             failures: 0,
             saved_at: Instant::now(),
             sleep_at: None,
@@ -406,7 +412,7 @@ impl Music {
         if self.sound.level.is_none() {
             return;
         }
-        if let Some(t) = self.queue.upcoming().first().and_then(|id| self.track(*id)) {
+        if let Some(t) = self.queue.peek().and_then(|id| self.track(id)) {
             p.prepare(Path::new(&t.path));
         }
     }
@@ -524,6 +530,7 @@ impl Music {
             if let Some(p) = &self.player {
                 p.stop();
             }
+            self.prepared = None;
             self.resume_at = Some(at);
             self.publish_state();
         }
@@ -549,9 +556,15 @@ impl Music {
         }
         let Some(p) = &self.player else { return };
         p.load(self.showing.as_ref().map_or(Path::new(&t.path), |s| &s.clip.path), from_ms);
+        self.prepared = None;
+        self.announce(&t);
+    }
+
+    /// Conta ao resto (teclas de mídia, volume da próxima, sessão) o que toca agora.
+    fn announce(&mut self, t: &Track) {
         self.prepare_next();
         if let Some(m) = &self.media {
-            m.set_track(NowPlaying { duration_ms: self.duration_ms(), ..now_playing(&t) });
+            m.set_track(NowPlaying { duration_ms: self.duration_ms(), ..now_playing(t) });
         }
         self.publish_state();
         self.save();
@@ -562,6 +575,11 @@ impl Music {
     pub fn with_file_free<R>(&mut self, path: &str, work: impl FnOnce() -> R) -> R {
         let loaded = self.resume_at.is_none() && self.showing.is_none() && self.current().is_some_and(|t| t.path == path);
         let (at, playing) = (self.position_ms(), self.is_playing());
+        // A próxima pode ser justamente este arquivo.
+        if let Some(p) = &self.player {
+            p.set_next(None);
+            self.prepared = None;
+        }
         if loaded {
             if let Some(p) = &self.player {
                 p.stop();
@@ -613,6 +631,7 @@ impl Music {
                     self.count_play();
                     self.advance();
                 }
+                Event::Advanced { id, heard_ms } => self.on_advanced(id, heard_ms),
                 Event::Failed(error) => self.on_failure(error),
             }
         }
@@ -634,6 +653,54 @@ impl Music {
             }
             ctx.request_repaint_after(Duration::from_millis(200));
         }
+        self.update_next();
+    }
+
+    /// Entrega ao player quem vem depois, quando a atual está chegando ao fim.
+    /// Conferido a cada quadro: mexer na fila, no aleatório ou na repetição troca
+    /// ou desfaz a preparada.
+    fn update_next(&mut self) {
+        let want = self.next_to_prepare();
+        if want == self.prepared {
+            return;
+        }
+        let Some(p) = &self.player else { return };
+        p.set_next(want.and_then(|id| Some((id, Path::new(&self.track(id)?.path)))));
+        self.prepared = want;
+    }
+
+    fn next_to_prepare(&self) -> Option<i64> {
+        // Um clipe tem o som dele e termina do jeito dele.
+        if self.showing.is_some() || self.resume_at.is_some() {
+            return None;
+        }
+        if !near_end(self.duration_ms(), self.position_ms()) {
+            return None;
+        }
+        let id = self.queue.peek()?;
+        self.track(id).filter(|t| !t.missing).map(|t| t.id)
+    }
+
+    /// O player emendou a próxima sozinho: a fila e o resto alcançam.
+    fn on_advanced(&mut self, id: i64, heard_ms: u64) {
+        self.failures = 0;
+        self.prepared = None;
+        self.mark_counted();
+        // A escuta que acabou vai só até o instante da troca.
+        self.flush_listening(heard_ms);
+        self.listening = None;
+        match self.queue.next(true) {
+            Some(t) if t == id => {
+                self.counted = false;
+                self.listening = Some(Listening::new(id, heard_ms));
+                if let Some(t) = self.current().cloned() {
+                    self.announce(&t);
+                }
+            }
+            // A fila mudou no último instante: manda o que ela diz.
+            Some(_) => self.load_current(0),
+            None => self.finish(),
+        }
     }
 
     /// Liga as teclas de mídia. Precisa da janela pronta, por isso fica fora do `new`.
@@ -647,7 +714,12 @@ impl Music {
         if self.queue.next(true).is_some() {
             return self.load_current(0);
         }
-        // Fim da lista: fica parada no começo da última, pronta para tocar de novo.
+        self.finish();
+    }
+
+    /// Fim da lista: fica parada no começo da última, pronta para tocar de novo.
+    fn finish(&mut self) {
+        self.prepared = None;
         if let Some(p) = &self.player {
             p.stop();
         }
@@ -702,15 +774,22 @@ impl Music {
     }
 
     fn count_play(&mut self) {
-        if !std::mem::replace(&mut self.counted, true) {
-            if let Some(id) = self.queue.current {
-                self.lib.mark_played(id);
-                if let Some(l) = self.listening.as_mut().filter(|l| l.track == id) {
-                    l.count();
-                }
-                self.flush_listening(self.heard_ms());
-            }
+        if self.mark_counted() {
+            self.flush_listening(self.heard_ms());
         }
+    }
+
+    /// Soma a reprodução, uma vez por escuta. Diz se foi agora.
+    fn mark_counted(&mut self) -> bool {
+        if std::mem::replace(&mut self.counted, true) {
+            return false;
+        }
+        let Some(id) = self.queue.current else { return false };
+        self.lib.mark_played(id);
+        if let Some(l) = self.listening.as_mut().filter(|l| l.track == id) {
+            l.count();
+        }
+        true
     }
 
     /// Quanto o player já tocou, ao todo.
@@ -739,6 +818,7 @@ impl Music {
             if let Some(p) = &self.player {
                 p.stop();
             }
+            self.prepared = None;
             self.queue.current = None;
             self.resume_at = None;
             self.showing = None;
@@ -857,6 +937,11 @@ fn ingest(lib: &Library, auto: bool) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Hora de preparar a próxima. Sem duração conhecida, prepara já.
+fn near_end(duration_ms: u64, position_ms: u64) -> bool {
+    duration_ms == 0 || duration_ms.saturating_sub(position_ms) <= PREPARE_AHEAD_MS
+}
+
 fn now_playing(t: &Track) -> NowPlaying {
     NowPlaying {
         title: t.title.clone(),
@@ -887,6 +972,70 @@ mod tests {
         let file = dir.join(name);
         std::fs::write(&file, "x").unwrap();
         db.add_history(name, name, kind, "mp3", "best", "", &file.to_string_lossy(), None);
+    }
+
+    #[test]
+    fn the_next_song_is_only_prepared_near_the_end() {
+        assert!(!near_end(200_000, 0) && !near_end(200_000, 189_000));
+        assert!(near_end(200_000, 190_000) && near_end(8_000, 0) && near_end(0, 5_000));
+    }
+
+    /// Toca de verdade, mudo, no dispositivo de som: `cargo test -- --ignored gapless`.
+    #[test]
+    #[ignore]
+    fn gapless_playback_moves_the_queue_and_the_history_along() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("lumen.db");
+        Database::open(&db_path);
+        let ctx = egui::Context::default();
+        let mut m = Music::new(db_path, &ctx).unwrap();
+        m.set_volume(0.0);
+        let ids: Vec<i64> = ["a", "b", "c"]
+            .iter()
+            .map(|name| {
+                let file = dir.path().join(format!("{name}.wav"));
+                let ok = std::process::Command::new("ffmpeg")
+                    .args(["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=3"])
+                    .arg(&file)
+                    .status()
+                    .unwrap();
+                assert!(ok.success());
+                m.lib.add_track(&scan::read(&file)).unwrap().0
+            })
+            .collect();
+        let started = Instant::now();
+        m.tick(&ctx, Some(Path::new("ffmpeg")), false);
+        m.play_all(ids.clone(), "t");
+        let mut seen = vec![ids[0]];
+        while started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(50));
+            m.tick(&ctx, Some(Path::new("ffmpeg")), false);
+            if let Some(id) = m.queue.current.filter(|id| seen.last() != Some(id)) {
+                seen.push(id);
+            }
+            if !m.is_playing() {
+                break;
+            }
+        }
+        let took = started.elapsed();
+        assert_eq!(seen, ids, "uma depois da outra");
+        assert!(!m.is_playing(), "parou no fim da lista");
+        // Três faixas de 3 s: qualquer folga grande seria silêncio entre elas.
+        assert!(took < Duration::from_millis(10_500), "{took:?}");
+        for id in &ids {
+            assert_eq!(m.track(*id).unwrap().play_count, 1);
+        }
+        let rows: Vec<(i64, i64)> = m
+            .lib
+            .conn
+            .prepare("SELECT listened_ms, plays FROM plays ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows.iter().all(|(ms, n)| *n == 1 && (2_700..=3_300).contains(ms)), "{rows:?}");
     }
 
     #[test]

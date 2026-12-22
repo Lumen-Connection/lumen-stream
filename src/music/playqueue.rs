@@ -131,6 +131,12 @@ impl PlayQueue {
         self.go(i)
     }
 
+    /// O que [`next`](Self::next) vai devolver quando a música acabar, sem andar.
+    /// A cópia leva a semente junto, então vale até para o sorteio de uma volta nova.
+    pub fn peek(&self) -> Option<i64> {
+        self.clone().next(true)
+    }
+
     /// Faixa anterior no contexto. No começo da lista não há anterior (a não ser
     /// repetindo tudo) e quem chama só volta a música ao início.
     pub fn prev(&mut self) -> Option<i64> {
@@ -330,6 +336,20 @@ mod tests {
         let mut q = PlayQueue::new(7);
         q.restore(Some(2), vec![1, 2, 3], -1, "x", vec![]);
         assert_eq!(q.next(false), Some(3), "índice perdido cai na busca pela faixa");
+    }
+
+    #[test]
+    fn peek_tells_what_comes_next_even_across_a_reshuffle() {
+        let mut q = queue(5);
+        q.repeat = Repeat::All;
+        q.set_shuffle(true);
+        for _ in 0..40 {
+            let seen = q.peek();
+            assert_eq!(q.next(true), seen);
+        }
+        q.enqueue(&[90]);
+        assert_eq!(q.peek(), Some(90));
+        assert_eq!(q.user, [90], "olhar não tira da fila");
     }
 
     #[test]

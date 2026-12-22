@@ -207,6 +207,12 @@ impl Processor {
         }
     }
 
+    /// Começa outra música sem zerar os filtros: o ganho pula direto para o
+    /// pedido no próximo bloco.
+    pub fn new_track(&mut self) {
+        self.fresh = true;
+    }
+
     /// Aplica em `samples` (estéreo intercalado) o equalizador e o ganho pedido.
     /// Sem nada ligado, o áudio passa intocado.
     pub fn process(&mut self, samples: &mut [f32], eq: Option<[f32; BANDS]>, gain_db: f32) {

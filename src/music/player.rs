@@ -2,6 +2,9 @@
 //! que ele converte também toca aqui (opus, m4a, flac, wma…), sem um decodificador
 //! por formato.
 //!
+//! A próxima da fila pode ser entregue antes da hora (`set_next`): ela já vai
+//! decodificando e entra no mesmo fluxo, sem silêncio entre as duas.
+//!
 //! Uma thread própria cuida do dispositivo: o `MixerDeviceSink` não pode viajar
 //! entre threads em toda plataforma, e abrir o dispositivo chega a levar centenas
 //! de milissegundos, o que travaria a janela.
@@ -33,7 +36,7 @@ const RELEASE_AFTER: Duration = Duration::from_secs(20);
 const WAIT_LOUDNESS: Duration = Duration::from_millis(2500);
 
 enum Cmd {
-    Load { path: PathBuf, from_ms: u64 },
+    Load { path: PathBuf, from_ms: u64, generation: u64 },
     Play,
     Pause,
     Seek(u64),
@@ -43,12 +46,17 @@ enum Cmd {
     Sound,
     /// Próxima da fila: medir antes de chegar a vez dela.
     Prepare(PathBuf),
+    /// Quem entra quando esta acabar, ou ninguém.
+    Next(Option<(i64, PathBuf)>),
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
     /// A música chegou ao fim sozinha.
     Ended,
+    /// A música acabou e a que estava preparada (`id`) já está tocando.
+    /// `heard_ms` é o [`Player::heard_ms`] no instante da troca.
+    Advanced { id: i64, heard_ms: u64 },
     Failed(String),
 }
 
@@ -59,9 +67,28 @@ struct Shared {
     start_ms: AtomicU64,
     samples: Mutex<Arc<AtomicU64>>,
     /// Amostras tocadas desde que o app abriu. Ao contrário do relógio, nunca volta.
-    heard: Arc<AtomicU64>,
-    events: Mutex<VecDeque<Event>>,
+    heard: AtomicU64,
+    /// Muda a cada música pedida: o que sobrou da anterior não vale mais.
+    generation: AtomicU64,
+    events: Mutex<VecDeque<(u64, Event)>>,
     sound: Mutex<Live>,
+    next: Mutex<Option<Upcoming>>,
+    /// Troca feita pela thread do dispositivo, ainda não anotada pela de áudio.
+    switched: Mutex<Option<Switched>>,
+}
+
+/// A próxima, já decodificando, à espera da vez.
+struct Upcoming {
+    id: i64,
+    path: PathBuf,
+    source: FfmpegSource,
+}
+
+struct Switched {
+    generation: u64,
+    id: i64,
+    current: Current,
+    heard_ms: u64,
 }
 
 pub struct Player {
@@ -86,6 +113,7 @@ impl Player {
             out: None,
             lost: Arc::default(),
             current: None,
+            generation: 0,
             volume: 0.8,
             idle_since: None,
         };
@@ -98,8 +126,9 @@ impl Player {
 
     pub fn load(&self, path: &Path, from_ms: u64) {
         self.shared.playing.store(true, Ordering::Relaxed);
+        let generation = self.new_generation();
         self.set_clock(from_ms);
-        self.send(Cmd::Load { path: path.to_path_buf(), from_ms });
+        self.send(Cmd::Load { path: path.to_path_buf(), from_ms, generation });
     }
 
     pub fn play(&self) {
@@ -134,7 +163,14 @@ impl Player {
         self.send(Cmd::Prepare(path.to_path_buf()));
     }
 
+    /// Deixa a faixa `id` pronta para entrar assim que a atual acabar. `None`
+    /// desfaz. Carregar outra música ou parar também desfaz.
+    pub fn set_next(&self, next: Option<(i64, &Path)>) {
+        self.send(Cmd::Next(next.map(|(id, path)| (id, path.to_path_buf()))));
+    }
+
     pub fn stop(&self) {
+        self.new_generation();
         self.shared.playing.store(false, Ordering::Relaxed);
         self.set_clock(0);
         self.send(Cmd::Stop);
@@ -154,7 +190,13 @@ impl Player {
     }
 
     pub fn next_event(&self) -> Option<Event> {
-        self.shared.events.lock().unwrap().pop_front()
+        let now = self.shared.generation.load(Ordering::Acquire);
+        let mut events = self.shared.events.lock().unwrap();
+        std::iter::from_fn(|| events.pop_front()).find(|(g, _)| *g == now).map(|(_, e)| e)
+    }
+
+    fn new_generation(&self) -> u64 {
+        self.shared.generation.fetch_add(1, Ordering::AcqRel) + 1
     }
 
     /// Já mostra a posição nova, sem esperar a thread de áudio atender.
@@ -169,8 +211,9 @@ impl Player {
 
 impl Shared {
     fn position_ms(&self) -> u64 {
-        let n = self.samples.lock().unwrap().load(Ordering::Relaxed);
-        self.start_ms.load(Ordering::Relaxed) + to_ms(n)
+        // Os dois sob a mesma trava: a troca de faixa muda o par de uma vez.
+        let samples = self.samples.lock().unwrap();
+        self.start_ms.load(Ordering::Relaxed) + to_ms(samples.load(Ordering::Relaxed))
     }
 
     /// Contador novo a cada trecho: o antigo pode ainda receber amostras da fonte
@@ -200,6 +243,12 @@ struct Current {
     error: Arc<Mutex<Option<String>>>,
 }
 
+impl Current {
+    fn of(path: PathBuf, source: &FfmpegSource) -> Self {
+        Current { path, done: source.done.clone(), error: source.error.clone() }
+    }
+}
+
 struct Worker {
     ffmpeg: PathBuf,
     shared: Arc<Shared>,
@@ -208,6 +257,8 @@ struct Worker {
     out: Option<Output>,
     lost: Arc<AtomicBool>,
     current: Option<Current>,
+    /// Da música pedida por último.
+    generation: u64,
     volume: f32,
     idle_since: Option<Instant>,
 }
@@ -239,9 +290,28 @@ impl Worker {
         }
     }
 
+    /// Anota a troca que a thread do dispositivo tenha feito. Vem antes de
+    /// qualquer comando: um salto tem de cair na música que está tocando.
+    fn absorb(&mut self) {
+        let switched = self.shared.switched.lock().unwrap().take();
+        if let Some(s) = switched.filter(|s| s.generation == self.generation) {
+            self.current = Some(s.current);
+            self.emit(Event::Advanced { id: s.id, heard_ms: s.heard_ms });
+        }
+    }
+
+    fn drop_next(&self) {
+        *self.shared.next.lock().unwrap() = None;
+    }
+
     fn handle(&mut self, cmd: Cmd) {
+        self.absorb();
         match cmd {
-            Cmd::Load { path, from_ms } => self.start(path, from_ms),
+            Cmd::Load { path, from_ms, generation } => {
+                self.generation = generation;
+                self.drop_next();
+                self.start(path, from_ms)
+            }
             Cmd::Seek(ms) => {
                 if let Some(path) = self.current.as_ref().map(|c| c.path.clone()) {
                     if self.wants_play() {
@@ -274,6 +344,7 @@ impl Worker {
             }
             Cmd::Stop => {
                 self.drop_source();
+                self.drop_next();
                 self.current = None;
             }
             Cmd::Sound => {
@@ -282,7 +353,22 @@ impl Worker {
                 }
             }
             Cmd::Prepare(path) => self.measure(&path),
+            Cmd::Next(next) => {
+                // Se não abrir, a troca acontece do jeito comum e o erro aparece lá.
+                let upcoming = next.filter(|(_, path)| path.exists()).and_then(|(id, path)| {
+                    self.measure(&path);
+                    let source = self.decode(&path, 0, Arc::default()).ok()?;
+                    Some(Upcoming { id, path, source })
+                });
+                *self.shared.next.lock().unwrap() = upcoming;
+            }
         }
+    }
+
+    fn decode(&self, path: &Path, from_ms: u64, clock: Arc<AtomicU64>) -> std::io::Result<FfmpegSource> {
+        let mut source = FfmpegSource::spawn(&self.ffmpeg, path, from_ms, clock)?;
+        source.shape = Some(Shaping::new(self.shared.clone(), self.loudness.slot(path)));
+        Ok(source)
     }
 
     fn measure(&self, path: &Path) {
@@ -316,18 +402,15 @@ impl Worker {
         }
         let clock = self.shared.restart_clock(from_ms);
         self.measure(&path);
-        let mut source = match FfmpegSource::spawn(&self.ffmpeg, &path, from_ms, clock) {
+        let source = match self.decode(&path, from_ms, clock) {
             Ok(s) => s,
             Err(e) => return self.fail(format!("ffmpeg: {e}")),
         };
-        source.shape = Some(Shaping::new(self.shared.clone(), self.loudness.slot(&path)));
-        source.heard = self.shared.heard.clone();
-        self.current =
-            Some(Current { path, done: source.done.clone(), error: source.error.clone() });
+        self.current = Some(Current::of(path, &source));
         let out = self.out.as_mut().expect("dispositivo aberto acima");
         let player = rodio::Player::connect_new(out.device.mixer());
         player.set_volume(self.volume);
-        player.append(source);
+        player.append(Deck::new(source, self.shared.clone(), self.generation));
         if !self.shared.playing.load(Ordering::Relaxed) {
             player.pause();
         }
@@ -340,11 +423,12 @@ impl Worker {
     }
 
     fn emit(&self, e: Event) {
-        self.shared.events.lock().unwrap().push_back(e);
+        self.shared.events.lock().unwrap().push_back((self.generation, e));
         (self.wake)();
     }
 
     fn tick(&mut self) {
+        self.absorb();
         // Fone desconectado, placa trocada: reabre no dispositivo padrão de agora
         // e segue do mesmo ponto.
         if self.lost.swap(false, Ordering::Relaxed) {
@@ -406,6 +490,13 @@ impl Shaping {
         Shaping { shared, loudness, processor, born: Instant::now(), started: false }
     }
 
+    /// Emendando duas músicas, os filtros seguem de onde estavam (zerá-los
+    /// estalaria); só o ganho passa direto para o da nova.
+    fn follow(&mut self, previous: &mut Shaping) {
+        std::mem::swap(&mut self.processor, &mut previous.processor);
+        self.processor.new_track();
+    }
+
     /// Segurar o começo um instante é melhor que tocar alto e abaixar no meio.
     fn waiting(&self) -> bool {
         !self.started
@@ -423,14 +514,12 @@ impl Shaping {
     }
 }
 
-/// Fonte de áudio que lê o PCM do ffmpeg. `next()` roda na thread do dispositivo
-/// e por isso nunca espera: sem dados prontos, devolve silêncio.
+/// O PCM de um arquivo, vindo do ffmpeg.
 struct FfmpegSource {
     rx: Receiver<Vec<f32>>,
     buf: std::vec::IntoIter<f32>,
-    silence: usize,
+    /// Amostras deste arquivo já entregues ao dispositivo.
     clock: Arc<AtomicU64>,
-    heard: Arc<AtomicU64>,
     done: Arc<AtomicBool>,
     error: Arc<Mutex<Option<String>>>,
     shape: Option<Shaping>,
@@ -461,27 +550,56 @@ impl FfmpegSource {
         let error = Arc::new(Mutex::new(None));
         let slot = error.clone();
         std::thread::Builder::new().name("lumen-decode".into()).spawn(move || {
-            if let Some(e) = pump(child, tx) {
+            if let Some(e) = pump(child, &tx) {
                 *slot.lock().unwrap() = Some(e);
             }
+            // O canal só fecha depois do erro anotado: quem vê o fim já o encontra.
+            drop(tx);
         })?;
         Ok(FfmpegSource {
             rx,
             buf: Vec::new().into_iter(),
-            silence: 0,
             clock,
-            heard: Arc::default(),
             done: Arc::default(),
             error,
             shape: None,
         })
     }
+
+    /// A próxima amostra, sem nunca esperar pelo ffmpeg.
+    fn pull(&mut self) -> Pull {
+        loop {
+            if let Some(s) = self.buf.next() {
+                return Pull::Sample(s);
+            }
+            if self.shape.as_ref().is_some_and(Shaping::waiting) {
+                return Pull::Wait;
+            }
+            match self.rx.try_recv() {
+                Ok(mut chunk) => {
+                    if let Some(shape) = self.shape.as_mut() {
+                        shape.apply(&mut chunk);
+                    }
+                    self.buf = chunk.into_iter();
+                }
+                Err(TryRecvError::Empty) => return Pull::Wait,
+                Err(TryRecvError::Disconnected) => return Pull::End,
+            }
+        }
+    }
+}
+
+enum Pull {
+    Sample(f32),
+    /// Ainda não chegou.
+    Wait,
+    End,
 }
 
 /// Lê o ffmpeg até o fim ou até a fonte ser descartada (pular faixa, seek).
 /// Devolve o erro só se nada tocou: um arquivo com o final danificado toca até
 /// onde der.
-fn pump(mut child: std::process::Child, tx: SyncSender<Vec<f32>>) -> Option<String> {
+fn pump(mut child: std::process::Child, tx: &SyncSender<Vec<f32>>) -> Option<String> {
     let mut out = child.stdout.take()?;
     let mut raw = vec![0u8; CHUNK_FRAMES * CHANNELS as usize * 4];
     let mut any = false;
@@ -526,7 +644,51 @@ fn read_full(r: &mut impl Read, buf: &mut [u8]) -> usize {
     n
 }
 
-impl Iterator for FfmpegSource {
+/// O que o dispositivo toca: a faixa atual e, sem intervalo, a que estiver
+/// preparada. `next()` roda na thread do dispositivo e por isso nunca espera:
+/// sem dados prontos, devolve silêncio.
+struct Deck {
+    track: FfmpegSource,
+    silence: usize,
+    shared: Arc<Shared>,
+    generation: u64,
+}
+
+impl Deck {
+    fn new(track: FfmpegSource, shared: Arc<Shared>, generation: u64) -> Self {
+        Deck { track, silence: 0, shared, generation }
+    }
+
+    /// Passa para a preparada. O relógio passa a ser o dela.
+    fn advance(&mut self) -> bool {
+        let mut next = self.shared.next.lock().unwrap();
+        if next.is_none() {
+            return false;
+        }
+        let mut clock = self.shared.samples.lock().unwrap();
+        // Alguém já pediu um salto ou outra música: este fluxo está de saída.
+        if !Arc::ptr_eq(&clock, &self.track.clock) {
+            return false;
+        }
+        let Some(mut up) = next.take() else { return false };
+        *clock = up.source.clock.clone();
+        self.shared.start_ms.store(0, Ordering::Relaxed);
+        drop(clock);
+        if let (Some(old), Some(new)) = (self.track.shape.as_mut(), up.source.shape.as_mut()) {
+            new.follow(old);
+        }
+        *self.shared.switched.lock().unwrap() = Some(Switched {
+            generation: self.generation,
+            id: up.id,
+            current: Current::of(up.path, &up.source),
+            heard_ms: to_ms(self.shared.heard.load(Ordering::Relaxed)),
+        });
+        self.track = up.source;
+        true
+    }
+}
+
+impl Iterator for Deck {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
@@ -534,38 +696,30 @@ impl Iterator for FfmpegSource {
             self.silence -= 1;
             return Some(0.0);
         }
-        if let Some(s) = self.buf.next() {
-            self.clock.fetch_add(1, Ordering::Relaxed);
-            self.heard.fetch_add(1, Ordering::Relaxed);
-            return Some(s);
-        }
-        let received = if self.shape.as_ref().is_some_and(Shaping::waiting) {
-            Err(TryRecvError::Empty)
-        } else {
-            self.rx.try_recv()
-        };
-        match received {
-            Ok(mut chunk) => {
-                if let Some(shape) = self.shape.as_mut() {
-                    shape.apply(&mut chunk);
+        loop {
+            match self.track.pull() {
+                Pull::Sample(s) => {
+                    self.track.clock.fetch_add(1, Ordering::Relaxed);
+                    self.shared.heard.fetch_add(1, Ordering::Relaxed);
+                    return Some(s);
                 }
-                self.buf = chunk.into_iter();
-                self.next()
-            }
-            Err(TryRecvError::Empty) => {
-                // ~1,3 ms de silêncio, em quadros inteiros. Não conta no relógio.
-                self.silence = 64 * CHANNELS as usize - 1;
-                Some(0.0)
-            }
-            Err(TryRecvError::Disconnected) => {
-                self.done.store(true, Ordering::Release);
-                None
+                Pull::Wait => {
+                    // ~1,3 ms de silêncio, em quadros inteiros. Não conta no relógio.
+                    self.silence = 64 * CHANNELS as usize - 1;
+                    return Some(0.0);
+                }
+                Pull::End => {
+                    if !self.advance() {
+                        self.track.done.store(true, Ordering::Release);
+                        return None;
+                    }
+                }
             }
         }
     }
 }
 
-impl Source for FfmpegSource {
+impl Source for Deck {
     fn current_span_len(&self) -> Option<usize> {
         None
     }
@@ -588,29 +742,69 @@ mod tests {
         FfmpegSource {
             rx,
             buf: Vec::new().into_iter(),
-            silence: 0,
             clock: Arc::default(),
-            heard: Arc::default(),
             done: Arc::default(),
             error: Arc::default(),
             shape: None,
         }
     }
 
+    /// Um deck com a faixa que lê de `rx` no relógio do player.
+    fn deck(rx: Receiver<Vec<f32>>) -> Deck {
+        let shared = Arc::new(Shared::default());
+        let mut track = source(rx);
+        track.clock = shared.restart_clock(0);
+        Deck::new(track, shared, 1)
+    }
+
+    /// Um arquivo inteiro já decodificado.
+    fn whole(samples: &[f32]) -> Receiver<Vec<f32>> {
+        let (tx, rx) = sync_channel(1);
+        tx.send(samples.to_vec()).unwrap();
+        rx
+    }
+
+    #[test]
+    fn the_prepared_track_follows_without_a_single_silent_sample() {
+        let mut d = deck(whole(&[0.1, 0.2, 0.3, 0.4]));
+        let next = source(whole(&[0.5, 0.6]));
+        *d.shared.next.lock().unwrap() = Some(Upcoming { id: 7, path: "b".into(), source: next });
+        let heard: Vec<f32> = std::iter::from_fn(|| d.next()).collect();
+        assert_eq!(heard, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
+        let s = d.shared.switched.lock().unwrap().take().expect("avisou a troca");
+        assert_eq!((s.id, s.generation, s.heard_ms), (7, 1, to_ms(4)));
+        assert_eq!(s.current.path, Path::new("b"));
+        // O relógio é o da nova; o total ouvido soma as duas.
+        assert_eq!(d.shared.samples.lock().unwrap().load(Ordering::Relaxed), 2);
+        assert_eq!(d.shared.heard.load(Ordering::Relaxed), 6);
+        assert!(s.current.done.load(Ordering::Relaxed), "a nova também acabou");
+    }
+
+    #[test]
+    fn a_pending_seek_keeps_the_prepared_track_for_later() {
+        let mut d = deck(whole(&[0.1, 0.2]));
+        let next = source(whole(&[0.5, 0.6]));
+        *d.shared.next.lock().unwrap() = Some(Upcoming { id: 7, path: "b".into(), source: next });
+        d.shared.restart_clock(30_000);
+        assert_eq!(std::iter::from_fn(|| d.next()).count(), 2);
+        assert!(d.shared.next.lock().unwrap().is_some() && d.shared.switched.lock().unwrap().is_none());
+        assert_eq!(d.shared.position_ms(), 30_000);
+    }
+
     #[test]
     fn underrun_is_silence_and_does_not_move_the_clock() {
         let (tx, rx) = sync_channel(4);
-        let mut s = source(rx);
+        let mut s = deck(rx);
         for _ in 0..128 {
             assert_eq!(s.next(), Some(0.0));
         }
-        assert_eq!(s.clock.load(Ordering::Relaxed), 0);
+        assert_eq!(s.track.clock.load(Ordering::Relaxed), 0);
         tx.send(vec![0.5, -0.5]).unwrap();
         assert_eq!((s.next(), s.next()), (Some(0.5), Some(-0.5)), "alinhado ao quadro");
-        assert_eq!(s.clock.load(Ordering::Relaxed), 2);
+        assert_eq!(s.track.clock.load(Ordering::Relaxed), 2);
         drop(tx);
         assert_eq!(s.next(), None);
-        assert!(s.done.load(Ordering::Relaxed));
+        assert!(s.track.done.load(Ordering::Relaxed));
     }
 
     #[test]
@@ -673,7 +867,8 @@ mod tests {
                 store.measure(&wav);
             }
             let mut s = FfmpegSource::spawn(Path::new("ffmpeg"), &wav, 0, Arc::default()).unwrap();
-            s.shape = Some(Shaping::new(shared, store.slot(&wav)));
+            s.shape = Some(Shaping::new(shared.clone(), store.slot(&wav)));
+            let mut s = Deck::new(s, shared, 1);
             let mut heard = Vec::new();
             while let Some(v) = s.next() {
                 heard.push(v);
