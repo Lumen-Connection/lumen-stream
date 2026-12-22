@@ -7,6 +7,7 @@
 pub mod clip;
 pub mod clip_search;
 pub mod covers;
+pub mod history;
 pub mod import;
 pub mod legacy;
 pub mod library;
@@ -26,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use clip::Clip;
 use covers::{Art, Covers};
+use history::Listening;
 use library::{Library, Playlist, SavedPlayback, Track};
 use media::{Key, MediaKeys, NowPlaying};
 use player::{Event, Player};
@@ -87,6 +89,8 @@ pub struct Music {
     /// Sessão anterior restaurada, ainda sem som: só carrega ao dar play.
     resume_at: Option<u64>,
     counted: bool,
+    /// Escuta em andamento, para o histórico.
+    listening: Option<Listening>,
     failures: u32,
     saved_at: Instant,
     pub sleep_at: Option<Instant>,
@@ -157,6 +161,7 @@ impl Music {
             sound: sound::Live::default(),
             resume_at: saved.track.map(|_| saved.position_ms.max(0) as u64),
             counted: true,
+            listening: None,
             failures: 0,
             saved_at: Instant::now(),
             sleep_at: None,
@@ -534,6 +539,14 @@ impl Music {
         };
         self.resume_at = None;
         self.counted = from_ms > COUNTS_AFTER_MS;
+        let heard = p.heard_ms();
+        // A mesma música retomada no meio (clipe, capa regravada) é a mesma escuta.
+        let same = from_ms > 0 && self.listening.as_ref().is_some_and(|l| l.track == t.id);
+        self.flush_listening(heard);
+        if !same {
+            self.listening = Some(Listening::new(t.id, heard));
+        }
+        let Some(p) = &self.player else { return };
         p.load(self.showing.as_ref().map_or(Path::new(&t.path), |s| &s.clip.path), from_ms);
         self.prepare_next();
         if let Some(m) = &self.media {
@@ -691,7 +704,23 @@ impl Music {
         if !std::mem::replace(&mut self.counted, true) {
             if let Some(id) = self.queue.current {
                 self.lib.mark_played(id);
+                if let Some(l) = self.listening.as_mut().filter(|l| l.track == id) {
+                    l.count();
+                }
+                self.flush_listening(self.heard_ms());
             }
+        }
+    }
+
+    /// Quanto o player já tocou, ao todo.
+    fn heard_ms(&self) -> u64 {
+        self.player.as_ref().map_or(0, |p| p.heard_ms())
+    }
+
+    fn flush_listening(&mut self, heard: u64) {
+        if let Some(l) = self.listening.as_mut() {
+            l.hear(heard);
+            l.save(&self.lib);
         }
     }
 
@@ -717,6 +746,7 @@ impl Music {
 
     pub fn save(&mut self) {
         self.saved_at = Instant::now();
+        self.flush_listening(self.heard_ms());
         self.lib.save_playback(&SavedPlayback {
             track: self.queue.current,
             position_ms: self

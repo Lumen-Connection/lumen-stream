@@ -150,6 +150,17 @@ pub fn apply_push(lib: &Library, device: &str, push: &Value) -> rusqlite::Result
              last_played_at = MAX(last_played_at, ?2) WHERE id = ?3",
             params![delta, int(&play["lastPlayedAt"]), track],
         )?;
+        // No histórico, o celular só conta quantas vezes e a última: a data é essa
+        // e o tempo é o da música inteira.
+        let at = match int(&play["lastPlayedAt"]) {
+            0 => now_ms(),
+            at => at,
+        };
+        tx.execute(
+            "INSERT INTO plays (track_id, title, artist, album, played_at, listened_ms, plays) \
+             SELECT id, title, artist, album, ?2, duration_ms * ?3, ?3 FROM tracks WHERE id = ?1",
+            params![track, at, delta],
+        )?;
     }
 
     for new in items(push, "newPlaylists") {
@@ -303,6 +314,12 @@ mod tests {
         assert_eq!(push(true, 100), (true, 2, 100));
         assert_eq!(push(false, 50), (true, 4, 100), "curtida antiga não desfaz a nova");
         assert_eq!(push(false, 200), (false, 6, 200));
+        // Cada envio também entra no histórico de escuta.
+        let history: (i64, i64) = lib
+            .conn
+            .query_row("SELECT COUNT(*), SUM(plays) FROM plays", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(history, (3, 6));
     }
 
     #[test]

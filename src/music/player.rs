@@ -58,6 +58,8 @@ struct Shared {
     /// Posição = `start_ms` + amostras já entregues ao dispositivo.
     start_ms: AtomicU64,
     samples: Mutex<Arc<AtomicU64>>,
+    /// Amostras tocadas desde que o app abriu. Ao contrário do relógio, nunca volta.
+    heard: Arc<AtomicU64>,
     events: Mutex<VecDeque<Event>>,
     sound: Mutex<Live>,
 }
@@ -146,6 +148,11 @@ impl Player {
         self.shared.position_ms()
     }
 
+    /// Quanto som saiu ao todo: pausa, silêncio de espera e saltos não contam.
+    pub fn heard_ms(&self) -> u64 {
+        to_ms(self.shared.heard.load(Ordering::Relaxed))
+    }
+
     pub fn next_event(&self) -> Option<Event> {
         self.shared.events.lock().unwrap().pop_front()
     }
@@ -163,7 +170,7 @@ impl Player {
 impl Shared {
     fn position_ms(&self) -> u64 {
         let n = self.samples.lock().unwrap().load(Ordering::Relaxed);
-        self.start_ms.load(Ordering::Relaxed) + n * 1000 / (RATE as u64 * CHANNELS as u64)
+        self.start_ms.load(Ordering::Relaxed) + to_ms(n)
     }
 
     /// Contador novo a cada trecho: o antigo pode ainda receber amostras da fonte
@@ -175,6 +182,10 @@ impl Shared {
         self.start_ms.store(ms, Ordering::Relaxed);
         fresh
     }
+}
+
+fn to_ms(samples: u64) -> u64 {
+    samples * 1000 / (RATE as u64 * CHANNELS as u64)
 }
 
 struct Output {
@@ -310,6 +321,7 @@ impl Worker {
             Err(e) => return self.fail(format!("ffmpeg: {e}")),
         };
         source.shape = Some(Shaping::new(self.shared.clone(), self.loudness.slot(&path)));
+        source.heard = self.shared.heard.clone();
         self.current =
             Some(Current { path, done: source.done.clone(), error: source.error.clone() });
         let out = self.out.as_mut().expect("dispositivo aberto acima");
@@ -418,6 +430,7 @@ struct FfmpegSource {
     buf: std::vec::IntoIter<f32>,
     silence: usize,
     clock: Arc<AtomicU64>,
+    heard: Arc<AtomicU64>,
     done: Arc<AtomicBool>,
     error: Arc<Mutex<Option<String>>>,
     shape: Option<Shaping>,
@@ -457,6 +470,7 @@ impl FfmpegSource {
             buf: Vec::new().into_iter(),
             silence: 0,
             clock,
+            heard: Arc::default(),
             done: Arc::default(),
             error,
             shape: None,
@@ -522,6 +536,7 @@ impl Iterator for FfmpegSource {
         }
         if let Some(s) = self.buf.next() {
             self.clock.fetch_add(1, Ordering::Relaxed);
+            self.heard.fetch_add(1, Ordering::Relaxed);
             return Some(s);
         }
         let received = if self.shape.as_ref().is_some_and(Shaping::waiting) {
@@ -575,6 +590,7 @@ mod tests {
             buf: Vec::new().into_iter(),
             silence: 0,
             clock: Arc::default(),
+            heard: Arc::default(),
             done: Arc::default(),
             error: Arc::default(),
             shape: None,

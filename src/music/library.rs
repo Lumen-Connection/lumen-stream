@@ -211,6 +211,19 @@ impl Library {
                 artist TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (url, playlist_id)
             );
+            -- Histórico de escuta (retrospectiva). Sem chave estrangeira: o registro
+            -- sobrevive à faixa. Só existe neste computador.
+            CREATE TABLE IF NOT EXISTS plays (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                track_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL DEFAULT '',
+                album TEXT NOT NULL DEFAULT '',
+                played_at INTEGER NOT NULL,
+                listened_ms INTEGER NOT NULL DEFAULT 0,
+                plays INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_plays_at ON plays(played_at);
             -- Clipe de cada música. Só existe neste computador: não vai para o celular.
             CREATE TABLE IF NOT EXISTS clips (
                 track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
@@ -308,6 +321,12 @@ impl Library {
     }
 
     pub fn update_tags(&self, path: &str, title: &str, artist: &str, album: &str) {
+        // O histórico acompanha, para a música não aparecer duas vezes nele.
+        self.write(
+            "UPDATE plays SET title = ?1, artist = ?2, album = ?3 \
+             WHERE track_id IN (SELECT id FROM tracks WHERE file_path = ?4)",
+            params![title, artist, album, path],
+        );
         self.write(
             "UPDATE tracks SET title = ?1, artist = ?2, album = ?3 WHERE file_path = ?4",
             params![title, artist, album, path],
