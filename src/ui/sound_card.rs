@@ -3,7 +3,7 @@
 use egui::{Align2, Color32, FontId, Mesh, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::app::App;
-use crate::music::sound::{self, BANDS, BUILTIN, LABELS, Level, RANGE_DB};
+use crate::music::sound::{self, BANDS, BUILTIN, LABELS, Level, MAX_CROSSFADE_SECS, RANGE_DB};
 use crate::ui::i18n::Lang;
 use crate::ui::theme;
 use crate::ui::widgets::tr;
@@ -34,6 +34,10 @@ pub fn render(app: &mut App, ui: &mut Ui) {
         theme::section_label(ui, tr(p, "Controles de volume", "Volume controls"));
         ui.add_space(6.0);
         normalization(app, ui, p, &mut change);
+        ui.add_space(10.0);
+        ui.separator();
+        ui.add_space(10.0);
+        crossfade(app, ui, p, &mut change);
         ui.add_space(10.0);
         ui.separator();
         ui.add_space(10.0);
@@ -83,6 +87,30 @@ fn normalization(app: &mut App, ui: &mut Ui, p: bool, change: &mut Change) {
         });
         note(ui, tr(p, "Escolha conforme o ambiente. O volume alto pode reduzir a qualidade do áudio.", "Pick what suits the room. Loud may reduce audio quality."));
     });
+}
+
+fn crossfade(app: &mut App, ui: &mut Ui, p: bool, change: &mut Change) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr(p, "Crossfade entre músicas", "Crossfade between songs"));
+        ui.add_space(6.0);
+        let slider = egui::Slider::new(&mut app.config.sound.crossfade_secs, 0..=MAX_CROSSFADE_SECS)
+            .custom_formatter(move |v, _| match v as u8 {
+                0 => tr(p, "Desligado", "Off").to_string(),
+                s => format!("{s} s"),
+            });
+        let r = ui.add(slider);
+        // Aplica enquanto arrasta; grava ao soltar.
+        change.apply |= r.changed();
+        change.save |= r.drag_stopped() || (r.changed() && !r.dragged());
+    });
+    note(
+        ui,
+        tr(
+            p,
+            "Desligado, uma música emenda na outra sem pausa. Ligado, a próxima entra por cima do final.",
+            "Off, one song follows the other with no pause. On, the next one fades in over the ending.",
+        ),
+    );
 }
 
 /// Nome do que está nas faixas agora, e se é uma predefinição da pessoa.

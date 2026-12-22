@@ -3,7 +3,8 @@
 //! por formato.
 //!
 //! A próxima da fila pode ser entregue antes da hora (`set_next`): ela já vai
-//! decodificando e entra no mesmo fluxo, sem silêncio entre as duas.
+//! decodificando e entra no mesmo fluxo, sem silêncio entre as duas, ou por cima
+//! do final da atual (crossfade).
 //!
 //! Uma thread própria cuida do dispositivo: o `MixerDeviceSink` não pode viajar
 //! entre threads em toda plataforma, e abrir o dispositivo chega a levar centenas
@@ -22,7 +23,7 @@ use std::time::{Duration, Instant};
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Source};
 
 use super::loudness::{self, Slot};
-use super::sound::{Live, Processor};
+use super::sound::{Live, MAX_CROSSFADE_SECS, Processor};
 
 const RATE: u32 = 48_000;
 const CHANNELS: u16 = 2;
@@ -32,6 +33,8 @@ const CHUNKS: usize = 32;
 /// Pausado por mais que isto, o dispositivo é solto: um fluxo de áudio aberto
 /// impede o Windows de suspender o computador.
 const RELEASE_AFTER: Duration = Duration::from_secs(20);
+/// De quantas em quantas amostras o deck confere se já é hora do crossfade.
+const FADE_CHECK: u64 = 128;
 /// Quanto a música espera pela medida de volume antes de tocar sem ela.
 const WAIT_LOUDNESS: Duration = Duration::from_millis(2500);
 
@@ -47,7 +50,7 @@ enum Cmd {
     /// Próxima da fila: medir antes de chegar a vez dela.
     Prepare(PathBuf),
     /// Quem entra quando esta acabar, ou ninguém.
-    Next(Option<(i64, PathBuf)>),
+    Next(Option<(i64, PathBuf, u64)>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -81,6 +84,8 @@ struct Shared {
 struct Upcoming {
     id: i64,
     path: PathBuf,
+    /// Quantas amostras ela toca por cima do final da atual.
+    fade: u64,
     source: FfmpegSource,
 }
 
@@ -163,10 +168,11 @@ impl Player {
         self.send(Cmd::Prepare(path.to_path_buf()));
     }
 
-    /// Deixa a faixa `id` pronta para entrar assim que a atual acabar. `None`
-    /// desfaz. Carregar outra música ou parar também desfaz.
-    pub fn set_next(&self, next: Option<(i64, &Path)>) {
-        self.send(Cmd::Next(next.map(|(id, path)| (id, path.to_path_buf()))));
+    /// Deixa a faixa `id` pronta para entrar assim que a atual acabar, ou
+    /// `fade_ms` antes, por cima dela. `None` desfaz. Carregar outra música ou
+    /// parar também desfaz.
+    pub fn set_next(&self, next: Option<(i64, &Path, u64)>) {
+        self.send(Cmd::Next(next.map(|(id, path, fade)| (id, path.to_path_buf(), fade))));
     }
 
     pub fn stop(&self) {
@@ -229,6 +235,11 @@ impl Shared {
 
 fn to_ms(samples: u64) -> u64 {
     samples * 1000 / (RATE as u64 * CHANNELS as u64)
+}
+
+/// Sempre em quadros inteiros.
+fn to_samples(ms: u64) -> u64 {
+    ms * RATE as u64 / 1000 * CHANNELS as u64
 }
 
 struct Output {
@@ -355,10 +366,10 @@ impl Worker {
             Cmd::Prepare(path) => self.measure(&path),
             Cmd::Next(next) => {
                 // Se não abrir, a troca acontece do jeito comum e o erro aparece lá.
-                let upcoming = next.filter(|(_, path)| path.exists()).and_then(|(id, path)| {
+                let upcoming = next.filter(|(_, path, _)| path.exists()).and_then(|(id, path, fade_ms)| {
                     self.measure(&path);
                     let source = self.decode(&path, 0, Arc::default()).ok()?;
-                    Some(Upcoming { id, path, source })
+                    Some(Upcoming { id, path, fade: to_samples(fade_ms), source })
                 });
                 *self.shared.next.lock().unwrap() = upcoming;
             }
@@ -366,7 +377,11 @@ impl Worker {
     }
 
     fn decode(&self, path: &Path, from_ms: u64, clock: Arc<AtomicU64>) -> std::io::Result<FfmpegSource> {
-        let mut source = FfmpegSource::spawn(&self.ffmpeg, path, from_ms, clock)?;
+        // Para saber a tempo onde o arquivo acaba, o que fica decodificado à
+        // frente precisa cobrir o crossfade inteiro.
+        let ahead_ms = self.shared.sound.lock().unwrap().crossfade as u64 * 1000;
+        let chunks = CHUNKS + (to_samples(ahead_ms) / (CHUNK_FRAMES as u64 * CHANNELS as u64)) as usize;
+        let mut source = FfmpegSource::spawn(&self.ffmpeg, path, from_ms, clock, chunks)?;
         source.shape = Some(Shaping::new(self.shared.clone(), self.loudness.slot(path)));
         Ok(source)
     }
@@ -520,6 +535,9 @@ struct FfmpegSource {
     buf: std::vec::IntoIter<f32>,
     /// Amostras deste arquivo já entregues ao dispositivo.
     clock: Arc<AtomicU64>,
+    /// Amostras já tiradas daqui, e quantas são ao todo, quando o ffmpeg termina.
+    taken: u64,
+    total: Arc<AtomicU64>,
     done: Arc<AtomicBool>,
     error: Arc<Mutex<Option<String>>>,
     shape: Option<Shaping>,
@@ -531,6 +549,7 @@ impl FfmpegSource {
         path: &Path,
         from_ms: u64,
         clock: Arc<AtomicU64>,
+        chunks: usize,
     ) -> std::io::Result<Self> {
         let mut cmd = Command::new(ffmpeg);
         cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error"]);
@@ -546,11 +565,13 @@ impl FfmpegSource {
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
         let child = cmd.spawn()?;
-        let (tx, rx) = sync_channel(CHUNKS);
+        let (tx, rx) = sync_channel(chunks);
         let error = Arc::new(Mutex::new(None));
         let slot = error.clone();
+        let total = Arc::new(AtomicU64::new(u64::MAX));
+        let length = total.clone();
         std::thread::Builder::new().name("lumen-decode".into()).spawn(move || {
-            if let Some(e) = pump(child, &tx) {
+            if let Some(e) = pump(child, &tx, &length) {
                 *slot.lock().unwrap() = Some(e);
             }
             // O canal só fecha depois do erro anotado: quem vê o fim já o encontra.
@@ -560,16 +581,24 @@ impl FfmpegSource {
             rx,
             buf: Vec::new().into_iter(),
             clock,
+            taken: 0,
+            total,
             done: Arc::default(),
             error,
             shape: None,
         })
     }
 
+    /// Amostras no arquivo (do ponto de partida em diante), se já se sabe.
+    fn length(&self) -> Option<u64> {
+        Some(self.total.load(Ordering::Acquire)).filter(|n| *n != u64::MAX)
+    }
+
     /// A próxima amostra, sem nunca esperar pelo ffmpeg.
     fn pull(&mut self) -> Pull {
         loop {
             if let Some(s) = self.buf.next() {
+                self.taken += 1;
                 return Pull::Sample(s);
             }
             if self.shape.as_ref().is_some_and(Shaping::waiting) {
@@ -599,10 +628,10 @@ enum Pull {
 /// Lê o ffmpeg até o fim ou até a fonte ser descartada (pular faixa, seek).
 /// Devolve o erro só se nada tocou: um arquivo com o final danificado toca até
 /// onde der.
-fn pump(mut child: std::process::Child, tx: &SyncSender<Vec<f32>>) -> Option<String> {
+fn pump(mut child: std::process::Child, tx: &SyncSender<Vec<f32>>, total: &AtomicU64) -> Option<String> {
     let mut out = child.stdout.take()?;
     let mut raw = vec![0u8; CHUNK_FRAMES * CHANNELS as usize * 4];
-    let mut any = false;
+    let mut sent = 0u64;
     let mut dropped = false;
     loop {
         let n = read_full(&mut out, &mut raw);
@@ -611,7 +640,7 @@ fn pump(mut child: std::process::Child, tx: &SyncSender<Vec<f32>>) -> Option<Str
         if n == 0 {
             break;
         }
-        any = true;
+        sent += n as u64 / 4;
         let chunk =
             raw[..n].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
         if tx.send(chunk).is_err() {
@@ -619,7 +648,8 @@ fn pump(mut child: std::process::Child, tx: &SyncSender<Vec<f32>>) -> Option<Str
             break;
         }
     }
-    if dropped || any {
+    total.store(sent, Ordering::Release);
+    if dropped || sent > 0 {
         child.kill().ok();
         child.wait().ok();
         return None;
@@ -649,6 +679,10 @@ fn read_full(r: &mut impl Read, buf: &mut [u8]) -> usize {
 /// sem dados prontos, devolve silêncio.
 struct Deck {
     track: FfmpegSource,
+    /// A que está saindo, durante um crossfade.
+    tail: Option<Tail>,
+    /// Segundo canal do quadro já misturado.
+    mixed: Option<f32>,
     silence: usize,
     shared: Arc<Shared>,
     generation: u64,
@@ -656,11 +690,53 @@ struct Deck {
 
 impl Deck {
     fn new(track: FfmpegSource, shared: Arc<Shared>, generation: u64) -> Self {
-        Deck { track, silence: 0, shared, generation }
+        Deck { track, tail: None, mixed: None, silence: 0, shared, generation }
     }
 
-    /// Passa para a preparada. O relógio passa a ser o dela.
-    fn advance(&mut self) -> bool {
+    /// Já é hora de a preparada entrar por cima? Devolve a duração da mistura.
+    fn fade_due(&self) -> Option<u64> {
+        if self.tail.is_some() || self.track.taken % FADE_CHECK != 0 {
+            return None;
+        }
+        let length = self.track.length()?;
+        let left = length.saturating_sub(self.track.taken);
+        if left == 0 || left > to_samples(MAX_CROSSFADE_SECS as u64 * 1000) {
+            return None;
+        }
+        let next = self.shared.next.try_lock().ok()?;
+        let up = next.as_ref().filter(|up| up.fade > 0)?;
+        // Nenhuma das duas passa mais da metade do seu tempo misturada.
+        let cap = up.fade.min(length / 2).min(up.source.length().map_or(u64::MAX, |n| n / 2));
+        let cap = cap - cap % CHANNELS as u64;
+        (left <= cap && left >= CHANNELS as u64).then_some(left)
+    }
+
+    /// Um quadro da mistura: a que sai abaixa e a que entra sobe, com potência
+    /// constante para o volume não afundar no meio.
+    fn mix(&mut self) -> [f32; 2] {
+        let incoming = frame(&mut self.track);
+        if incoming.is_some() {
+            self.track.clock.fetch_add(CHANNELS as u64, Ordering::Relaxed);
+        }
+        let Some(tail) = self.tail.as_mut() else { return incoming.unwrap_or_default() };
+        let outgoing = frame(&mut tail.source);
+        let t = (tail.pos as f32 / tail.len as f32).min(1.0) * std::f32::consts::FRAC_PI_2;
+        let (up, down) = (t.sin(), t.cos());
+        tail.pos += CHANNELS as u64;
+        let over = tail.pos >= tail.len || outgoing.is_none();
+        if incoming.is_some() || outgoing.is_some() {
+            self.shared.heard.fetch_add(CHANNELS as u64, Ordering::Relaxed);
+        }
+        if over {
+            self.tail = None;
+        }
+        let (a, b) = (incoming.unwrap_or_default(), outgoing.unwrap_or_default());
+        std::array::from_fn(|i| (a[i] * up + b[i] * down).clamp(-1.0, 1.0))
+    }
+
+    /// Passa para a preparada. O relógio passa a ser o dela. Com `fade`, a atual
+    /// ainda toca essa quantidade de amostras por baixo.
+    fn advance(&mut self, fade: Option<u64>) -> bool {
         let mut next = self.shared.next.lock().unwrap();
         if next.is_none() {
             return false;
@@ -674,8 +750,10 @@ impl Deck {
         *clock = up.source.clock.clone();
         self.shared.start_ms.store(0, Ordering::Relaxed);
         drop(clock);
-        if let (Some(old), Some(new)) = (self.track.shape.as_mut(), up.source.shape.as_mut()) {
-            new.follow(old);
+        if fade.is_none() {
+            if let (Some(old), Some(new)) = (self.track.shape.as_mut(), up.source.shape.as_mut()) {
+                new.follow(old);
+            }
         }
         *self.shared.switched.lock().unwrap() = Some(Switched {
             generation: self.generation,
@@ -683,20 +761,49 @@ impl Deck {
             current: Current::of(up.path, &up.source),
             heard_ms: to_ms(self.shared.heard.load(Ordering::Relaxed)),
         });
-        self.track = up.source;
+        let outgoing = std::mem::replace(&mut self.track, up.source);
+        self.tail = fade.map(|len| Tail { source: outgoing, pos: 0, len });
         true
     }
+}
+
+struct Tail {
+    source: FfmpegSource,
+    pos: u64,
+    len: u64,
+}
+
+/// O próximo quadro inteiro, ou `None` se não há o que tocar agora. Os canais
+/// chegam sempre juntos, então um quadro nunca fica pela metade.
+fn frame(source: &mut FfmpegSource) -> Option<[f32; 2]> {
+    let Pull::Sample(left) = source.pull() else { return None };
+    let right = match source.pull() {
+        Pull::Sample(s) => s,
+        _ => 0.0,
+    };
+    Some([left, right])
 }
 
 impl Iterator for Deck {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
+        if let Some(s) = self.mixed.take() {
+            return Some(s);
+        }
         if self.silence > 0 {
             self.silence -= 1;
             return Some(0.0);
         }
         loop {
+            if let Some(len) = self.fade_due() {
+                self.advance(Some(len));
+            }
+            if self.tail.is_some() {
+                let [left, right] = self.mix();
+                self.mixed = Some(right);
+                return Some(left);
+            }
             match self.track.pull() {
                 Pull::Sample(s) => {
                     self.track.clock.fetch_add(1, Ordering::Relaxed);
@@ -709,7 +816,7 @@ impl Iterator for Deck {
                     return Some(0.0);
                 }
                 Pull::End => {
-                    if !self.advance() {
+                    if !self.advance(None) {
                         self.track.done.store(true, Ordering::Release);
                         return None;
                     }
@@ -743,6 +850,8 @@ mod tests {
             rx,
             buf: Vec::new().into_iter(),
             clock: Arc::default(),
+            taken: 0,
+            total: Arc::new(AtomicU64::new(u64::MAX)),
             done: Arc::default(),
             error: Arc::default(),
             shape: None,
@@ -764,11 +873,49 @@ mod tests {
         rx
     }
 
+    /// Prepara a faixa 7 ("b") no deck, já decodificada.
+    fn prepare(d: &Deck, samples: &[f32], fade: u64) {
+        let next = source(whole(samples));
+        next.total.store(samples.len() as u64, Ordering::Release);
+        *d.shared.next.lock().unwrap() =
+            Some(Upcoming { id: 7, path: "b".into(), fade, source: next });
+    }
+
+    #[test]
+    fn crossfade_overlaps_the_end_without_dipping_or_swapping_channels() {
+        // Esquerda e direita diferentes: se um canal escorregar, aparece.
+        let stereo = |l: f32, r: f32, frames: usize| [l, r].repeat(frames);
+        let mut d = deck(whole(&stereo(0.5, 0.25, 1024)));
+        d.track.total.store(2048, Ordering::Release);
+        prepare(&d, &stereo(0.3, 0.1, 1024), 512);
+        let heard: Vec<f32> = std::iter::from_fn(|| d.next()).collect();
+        // 1024 + 1024 quadros, com 256 deles sobrepostos.
+        assert_eq!(heard.len(), 2048 * 2 - 512);
+        assert_eq!(&heard[..2], [0.5, 0.25]);
+        assert_eq!(&heard[heard.len() - 2..], [0.3, 0.1]);
+        let start = 2048 - 512;
+        assert_eq!(&heard[start..start + 2], [0.5, 0.25], "começa inteira na que sai");
+        let middle = [heard[start + 256], heard[start + 257]];
+        let k = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((middle[0] - 0.8 * k).abs() < 0.01 && (middle[1] - 0.35 * k).abs() < 0.01, "{middle:?}");
+        let s = d.shared.switched.lock().unwrap().take().expect("avisou no começo da mistura");
+        assert_eq!(s.heard_ms, to_ms(start as u64));
+        assert_eq!(d.shared.samples.lock().unwrap().load(Ordering::Relaxed), 2048);
+        assert_eq!(d.shared.heard.load(Ordering::Relaxed), heard.len() as u64);
+    }
+
+    #[test]
+    fn a_crossfade_never_takes_more_than_half_of_a_short_track() {
+        let mut d = deck(whole(&[0.5; 4096]));
+        d.track.total.store(4096, Ordering::Release);
+        prepare(&d, &[0.5; 1024], 100_000);
+        assert_eq!(std::iter::from_fn(|| d.next()).count(), 4096 + 1024 - 512);
+    }
+
     #[test]
     fn the_prepared_track_follows_without_a_single_silent_sample() {
         let mut d = deck(whole(&[0.1, 0.2, 0.3, 0.4]));
-        let next = source(whole(&[0.5, 0.6]));
-        *d.shared.next.lock().unwrap() = Some(Upcoming { id: 7, path: "b".into(), source: next });
+        prepare(&d, &[0.5, 0.6], 0);
         let heard: Vec<f32> = std::iter::from_fn(|| d.next()).collect();
         assert_eq!(heard, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
         let s = d.shared.switched.lock().unwrap().take().expect("avisou a troca");
@@ -783,8 +930,7 @@ mod tests {
     #[test]
     fn a_pending_seek_keeps_the_prepared_track_for_later() {
         let mut d = deck(whole(&[0.1, 0.2]));
-        let next = source(whole(&[0.5, 0.6]));
-        *d.shared.next.lock().unwrap() = Some(Upcoming { id: 7, path: "b".into(), source: next });
+        prepare(&d, &[0.5, 0.6], 0);
         d.shared.restart_clock(30_000);
         assert_eq!(std::iter::from_fn(|| d.next()).count(), 2);
         assert!(d.shared.next.lock().unwrap().is_some() && d.shared.switched.lock().unwrap().is_none());
@@ -831,9 +977,10 @@ mod tests {
             .unwrap();
         assert!(ok.success());
         let count = |path: &Path, from| {
-            let s = FfmpegSource::spawn(Path::new("ffmpeg"), path, from, Arc::default()).unwrap();
+            let s = FfmpegSource::spawn(Path::new("ffmpeg"), path, from, Arc::default(), CHUNKS).unwrap();
             let total: usize = s.rx.iter().map(|c| c.len()).sum();
             std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(s.length(), Some(total as u64), "o tamanho anunciado é o entregue");
             (total as u32 / CHANNELS as u32, s.error.lock().unwrap().clone())
         };
         assert_eq!(count(&wav, 0), (2 * RATE, None));
@@ -866,7 +1013,7 @@ mod tests {
             if live.level.is_some() {
                 store.measure(&wav);
             }
-            let mut s = FfmpegSource::spawn(Path::new("ffmpeg"), &wav, 0, Arc::default()).unwrap();
+            let mut s = FfmpegSource::spawn(Path::new("ffmpeg"), &wav, 0, Arc::default(), CHUNKS).unwrap();
             s.shape = Some(Shaping::new(shared.clone(), store.slot(&wav)));
             let mut s = Deck::new(s, shared, 1);
             let mut heard = Vec::new();
@@ -880,10 +1027,10 @@ mod tests {
         let plain = peak(Live::default());
         let mut eq = [0.0; BANDS];
         eq[0] = -12.0;
-        let cut = peak(Live { eq: Some(eq), level: None });
+        let cut = peak(Live { eq: Some(eq), ..Default::default() });
         assert!(cut < plain * 0.45 && cut > plain * 0.15, "{plain} -> {cut}");
-        let quiet = peak(Live { eq: None, level: Some(Level::Quiet) });
-        let loud = peak(Live { eq: None, level: Some(Level::Loud) });
+        let quiet = peak(Live { level: Some(Level::Quiet), ..Default::default() });
+        let loud = peak(Live { level: Some(Level::Loud), ..Default::default() });
         let l = store.slot(&wav).value.wait().expect("mediu");
         let expected = |level: Level| plain * 10f32.powf(level.gain_db(l) / 20.0);
         assert!((quiet - expected(Level::Quiet)).abs() < 0.01, "{quiet} {l:?}");

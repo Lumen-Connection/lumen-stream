@@ -95,8 +95,8 @@ pub struct Music {
     counted: bool,
     /// Escuta em andamento, para o histórico.
     listening: Option<Listening>,
-    /// A próxima que o player já tem.
-    prepared: Option<i64>,
+    /// A próxima que o player já tem, e com quanto de crossfade.
+    prepared: Option<(i64, u64)>,
     failures: u32,
     saved_at: Instant,
     pub sleep_at: Option<Instant>,
@@ -665,20 +665,23 @@ impl Music {
             return;
         }
         let Some(p) = &self.player else { return };
-        p.set_next(want.and_then(|id| Some((id, Path::new(&self.track(id)?.path)))));
+        p.set_next(want.and_then(|(id, fade)| Some((id, Path::new(&self.track(id)?.path), fade))));
         self.prepared = want;
     }
 
-    fn next_to_prepare(&self) -> Option<i64> {
+    fn next_to_prepare(&self) -> Option<(i64, u64)> {
         // Um clipe tem o som dele e termina do jeito dele.
         if self.showing.is_some() || self.resume_at.is_some() {
             return None;
         }
-        if !near_end(self.duration_ms(), self.position_ms()) {
+        let fade = self.sound.crossfade as u64 * 1000;
+        if !near_end(self.duration_ms(), self.position_ms(), fade) {
             return None;
         }
         let id = self.queue.peek()?;
-        self.track(id).filter(|t| !t.missing).map(|t| t.id)
+        self.track(id).filter(|t| !t.missing)?;
+        // Repetindo uma só, ela emenda em si mesma sem se misturar.
+        Some((id, if self.queue.current == Some(id) { 0 } else { fade }))
     }
 
     /// O player emendou a próxima sozinho: a fila e o resto alcançam.
@@ -938,8 +941,8 @@ fn ingest(lib: &Library, auto: bool) -> rusqlite::Result<()> {
 }
 
 /// Hora de preparar a próxima. Sem duração conhecida, prepara já.
-fn near_end(duration_ms: u64, position_ms: u64) -> bool {
-    duration_ms == 0 || duration_ms.saturating_sub(position_ms) <= PREPARE_AHEAD_MS
+fn near_end(duration_ms: u64, position_ms: u64, fade_ms: u64) -> bool {
+    duration_ms == 0 || duration_ms.saturating_sub(position_ms) <= PREPARE_AHEAD_MS + fade_ms
 }
 
 fn now_playing(t: &Track) -> NowPlaying {
@@ -976,20 +979,42 @@ mod tests {
 
     #[test]
     fn the_next_song_is_only_prepared_near_the_end() {
-        assert!(!near_end(200_000, 0) && !near_end(200_000, 189_000));
-        assert!(near_end(200_000, 190_000) && near_end(8_000, 0) && near_end(0, 5_000));
+        assert!(!near_end(200_000, 0, 0) && !near_end(200_000, 189_000, 0));
+        assert!(near_end(200_000, 190_000, 0) && near_end(8_000, 0, 0) && near_end(0, 5_000, 0));
+        // O crossfade adianta a preparação no mesmo tanto.
+        assert!(near_end(200_000, 184_000, 6_000) && !near_end(200_000, 183_000, 6_000));
     }
 
-    /// Toca de verdade, mudo, no dispositivo de som: `cargo test -- --ignored gapless`.
+    /// Toca de verdade, mudo, no dispositivo de som: `cargo test -- --ignored playback`.
     #[test]
     #[ignore]
     fn gapless_playback_moves_the_queue_and_the_history_along() {
+        // Três faixas de 3 s: qualquer folga grande seria silêncio entre elas.
+        let (took, rows) = play_three(0);
+        assert!(took < Duration::from_millis(10_500), "{took:?}");
+        assert!(rows.iter().all(|(ms, n)| *n == 1 && (2_700..=3_300).contains(ms)), "{rows:?}");
+    }
+
+    #[test]
+    #[ignore]
+    fn crossfade_playback_overlaps_the_songs() {
+        // Com 1 s de mistura em cada troca, os 9 s viram 7.
+        let (took, rows) = play_three(1);
+        assert!(took > Duration::from_millis(6_800) && took < Duration::from_millis(8_500), "{took:?}");
+        let heard: i64 = rows.iter().map(|r| r.0).sum();
+        assert!((6_700..=7_300).contains(&heard), "o trecho misturado conta uma vez: {rows:?}");
+        assert!(rows.iter().all(|r| r.1 == 1), "{rows:?}");
+    }
+
+    /// Toca três tons de 3 s em seguida e devolve o tempo levado e o histórico.
+    fn play_three(crossfade: u8) -> (Duration, Vec<(i64, i64)>) {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("lumen.db");
         Database::open(&db_path);
         let ctx = egui::Context::default();
         let mut m = Music::new(db_path, &ctx).unwrap();
         m.set_volume(0.0);
+        m.set_sound(sound::Live { crossfade, ..Default::default() });
         let ids: Vec<i64> = ["a", "b", "c"]
             .iter()
             .map(|name| {
@@ -1020,8 +1045,6 @@ mod tests {
         let took = started.elapsed();
         assert_eq!(seen, ids, "uma depois da outra");
         assert!(!m.is_playing(), "parou no fim da lista");
-        // Três faixas de 3 s: qualquer folga grande seria silêncio entre elas.
-        assert!(took < Duration::from_millis(10_500), "{took:?}");
         for id in &ids {
             assert_eq!(m.track(*id).unwrap().play_count, 1);
         }
@@ -1035,7 +1058,7 @@ mod tests {
             .flatten()
             .collect();
         assert_eq!(rows.len(), 3, "{rows:?}");
-        assert!(rows.iter().all(|(ms, n)| *n == 1 && (2_700..=3_300).contains(ms)), "{rows:?}");
+        (took, rows)
     }
 
     #[test]

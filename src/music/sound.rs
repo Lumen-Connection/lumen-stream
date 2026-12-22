@@ -55,13 +55,19 @@ pub struct Settings {
     pub eq_on: bool,
     pub gains: [f32; BANDS],
     pub presets: Vec<Preset>,
+    /// Segundos de uma música entrando por cima da outra; 0 desliga.
+    pub crossfade_secs: u8,
 }
+
+pub const MAX_CROSSFADE_SECS: u8 = 12;
 
 /// O que a saída de áudio precisa saber agora.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Live {
     pub eq: Option<[f32; BANDS]>,
     pub level: Option<Level>,
+    /// Segundos de crossfade; 0 emenda sem misturar.
+    pub crossfade: u8,
 }
 
 impl Settings {
@@ -69,6 +75,7 @@ impl Settings {
         Live {
             eq: self.eq_on.then(|| self.gains.map(clamp_db)),
             level: self.normalize.then_some(self.level),
+            crossfade: self.crossfade_secs.min(MAX_CROSSFADE_SECS),
         }
     }
 
@@ -367,6 +374,8 @@ mod tests {
         assert!(s.save_preset("carro"));
         assert_eq!(s.presets, vec![Preset { name: "Carro".into(), gains: [0.0; BANDS] }]);
         let old: Settings = serde_json::from_str("{}").unwrap();
-        assert!(!old.normalize && !old.eq_on);
+        assert!(!old.normalize && !old.eq_on && old.crossfade_secs == 0);
+        s.crossfade_secs = 90;
+        assert_eq!(s.live().crossfade, MAX_CROSSFADE_SECS);
     }
 }
