@@ -2,14 +2,15 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use egui::{Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use egui_phosphor::regular as ic;
 
 use crate::app::{App, Tab};
 use crate::music::library::Track;
+use crate::music::smart::Smart;
 use crate::music::{ScanState, import};
 use crate::ui::i18n::Lang;
-use crate::ui::theme;
+use crate::ui::{palettes, theme};
 use crate::ui::widgets::{self, CoverRef, tr};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,6 +41,7 @@ pub struct LibraryUi {
     /// Álbum ou artista aberto.
     pub group: Option<String>,
     pub open_playlist: Option<i64>,
+    pub open_smart: Option<Smart>,
     pub selected: HashSet<i64>,
     last_clicked: Option<i64>,
     pub new_playlist: Option<(String, Vec<i64>)>,
@@ -128,6 +130,9 @@ pub fn render_playlists(app: &mut App, _ctx: &egui::Context, ui: &mut Ui) {
         }
         app.lib.open_playlist = None;
     }
+    if let Some(smart) = app.lib.open_smart {
+        return render_smart(app, ui, smart);
+    }
     let p = pt(app);
     theme::page_header(ui, "Playlists", "");
     ui.add_space(6.0);
@@ -142,6 +147,14 @@ pub fn render_playlists(app: &mut App, _ctx: &egui::Context, ui: &mut Ui) {
         }
     });
     ui.add_space(14.0);
+    if !app.music.tracks.is_empty() {
+        ui.label(theme::title(tr(p, "Automáticas", "Automatic"), 18.0));
+        ui.add_space(4.0);
+        smart_cards(app, ui);
+        ui.add_space(18.0);
+        ui.label(theme::title(tr(p, "Suas playlists", "Your playlists"), 18.0));
+        ui.add_space(4.0);
+    }
     if app.music.playlists.is_empty() {
         return widgets::empty_state(
             ui,
@@ -152,6 +165,98 @@ pub fn render_playlists(app: &mut App, _ctx: &egui::Context, ui: &mut Ui) {
     }
     let cards: Vec<_> = app.music.playlists.iter().map(|x| x.id).collect();
     playlist_cards(app, ui, &cards, usize::MAX);
+}
+
+// ------------------------------------------------------ playlists inteligentes
+
+fn smart_name(smart: Smart, p: bool) -> &'static str {
+    match smart {
+        Smart::MostPlayed => tr(p, "Mais tocadas", "Most played"),
+        Smart::Recent => tr(p, "Adicionadas há pouco", "Recently added"),
+        Smart::Forgotten => tr(p, "Curtidas esquecidas", "Forgotten likes"),
+        Smart::Unheard => tr(p, "Nunca ouvidas", "Never played"),
+    }
+}
+
+fn smart_hint(smart: Smart, p: bool) -> &'static str {
+    match smart {
+        Smart::MostPlayed => tr(p, "As que você mais ouviu aparecem aqui.", "The songs you play most show up here."),
+        Smart::Recent => tr(p, "O que entrar na biblioteca aparece aqui.", "Whatever joins the library shows up here."),
+        Smart::Forgotten => tr(
+            p,
+            "Curtidas que você não ouve há 30 dias aparecem aqui.",
+            "Liked songs you haven't played in 30 days show up here.",
+        ),
+        Smart::Unheard => tr(p, "Você já ouviu tudo o que tem.", "You've played everything you have."),
+    }
+}
+
+fn smart_cover(smart: Smart) -> CoverRef {
+    let (icon, turn) = match smart {
+        Smart::MostPlayed => (ic::FIRE, 0.0),
+        Smart::Recent => (ic::SPARKLE, 0.18),
+        Smart::Forgotten => (ic::CLOCK_COUNTER_CLOCKWISE, 0.36),
+        Smart::Unheard => (ic::HEADPHONES, 0.54),
+    };
+    // Um tom para cada uma, todos puxados do destaque do tema.
+    let base = palettes::mix(theme::accent(), theme::text_muted(), turn);
+    CoverRef { art: None, colors: (base, palettes::mix(base, Color32::BLACK, 0.45)), icon }
+}
+
+fn smart_ids(app: &App, smart: Smart) -> Vec<i64> {
+    smart.ids(&app.music.tracks, crate::music::library::now_ms())
+}
+
+fn smart_cards(app: &mut App, ui: &mut Ui) {
+    let p = pt(app);
+    let mut left: &[Smart] = &Smart::ALL;
+    while !left.is_empty() {
+        widgets::card_row(ui, 172.0, |ui, cols, w| {
+            let (now, rest) = left.split_at(cols.min(left.len()));
+            left = rest;
+            for smart in now {
+                let ids = smart_ids(app, *smart);
+                let name = smart_name(*smart, p);
+                let total = ids.iter().filter_map(|i| app.music.track(*i)).map(|t| t.duration_ms).sum();
+                let sub = widgets::summary(p, ids.len(), total);
+                let c = widgets::cover_card(ui, &mut app.music.covers, w, &smart_cover(*smart), name, &sub);
+                if c.play && !ids.is_empty() {
+                    app.music.play_all(ids.clone(), name);
+                } else if c.open || c.play {
+                    app.lib.open_smart = Some(*smart);
+                    app.lib.search.clear();
+                    app.lib.selected.clear();
+                }
+                if let Some(r) = c.response {
+                    egui::Popup::context_menu(&r).show(|ui| {
+                        ui.set_min_width(190.0);
+                        if menu_item(ui, ic::QUEUE, tr(p, "Adicionar à fila", "Add to queue")) {
+                            app.music.enqueue(&ids, false);
+                        }
+                    });
+                }
+            }
+        });
+    }
+}
+
+fn render_smart(app: &mut App, ui: &mut Ui, smart: Smart) {
+    let p = pt(app);
+    if back(ui, "Playlists") {
+        app.lib.open_smart = None;
+        return;
+    }
+    let name = smart_name(smart, p);
+    let ids = smart_ids(app, smart);
+    hero(app, ui, &smart_cover(smart), tr(p, "Automática", "Automatic"), name, &ids);
+    ui.add_space(14.0);
+    if ids.is_empty() {
+        return widgets::empty_state(ui, smart_cover(smart).icon, tr(p, "Nada por aqui", "Nothing here"), smart_hint(smart, p));
+    }
+    search_box(app, ui, 260.0);
+    ui.add_space(8.0);
+    let ids = filter_ids(app, ids);
+    track_list(app, ui, &ids, name, None);
 }
 
 /// Grade de playlists; também usada na página inicial.
@@ -187,6 +292,7 @@ pub fn playlist_cards(app: &mut App, ui: &mut Ui, ids: &[i64], max_rows: usize) 
 
 pub fn open_playlist(app: &mut App, id: i64) {
     app.lib.open_playlist = Some(id);
+    app.lib.open_smart = None;
     app.lib.search.clear();
     app.lib.selected.clear();
     app.active_tab = Tab::Playlists;

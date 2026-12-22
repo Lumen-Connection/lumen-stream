@@ -18,6 +18,7 @@ pub mod loudness;
 pub mod sound;
 pub mod playqueue;
 pub mod scan;
+pub mod smart;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

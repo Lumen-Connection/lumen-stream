@@ -673,3 +673,21 @@ fn looking_for_a_clip_sends_nothing_before_the_click() {
     assert!(h.app.music.known_clip().is_some());
     h.app.music.forget_clip();
 }
+
+#[test]
+fn smart_playlists_open_from_the_playlists_screen() {
+    let mut h = Harness::new();
+    h.app.go(Tab::Playlists);
+    h.frame(vec![]);
+    let texts = h.frame(vec![]);
+    for name in ["Mais tocadas", "Adicionadas há pouco", "Curtidas esquecidas", "Nunca ouvidas"] {
+        assert!(has(&texts, name), "falta “{name}”");
+    }
+    let card = h.find("Nunca ouvidas");
+    let texts = h.click(card, PointerButton::Primary);
+    assert_eq!(h.app.lib.open_smart, Some(crate::music::smart::Smart::Unheard));
+    assert!(has(&texts, "Faixa 29"), "lista as músicas");
+    // Voltar pela barra lateral fecha a lista.
+    h.app.go(Tab::Playlists);
+    assert!(h.app.lib.open_smart.is_none());
+}

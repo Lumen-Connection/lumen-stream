@@ -37,7 +37,7 @@ pub fn render(app: &mut App, root: &mut egui::Ui) {
             }
             let tab = app.active_tab;
             // Um `id` por aba: cada uma lembra a própria rolagem.
-            let salt = (tab, app.lib.open_playlist, app.lib.group.clone());
+            let salt = (tab, app.lib.open_playlist, app.lib.open_smart, app.lib.group.clone());
             egui::ScrollArea::vertical().id_salt(salt).auto_shrink(false).show(ui, |ui| {
                 const MAX_W: f32 = 1240.0;
                 let w = ui.available_width();

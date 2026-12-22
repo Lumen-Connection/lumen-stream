@@ -488,6 +488,7 @@ impl App {
     pub fn go(&mut self, tab: Tab) {
         self.active_tab = tab;
         self.lib.open_playlist = None;
+        self.lib.open_smart = None;
         self.lib.group = None;
         self.lib.search.clear();
         self.lib.selected.clear();
