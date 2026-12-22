@@ -38,6 +38,7 @@ struct Export {
     shot: Arc<Mutex<Option<ColorImage>>>,
 }
 
+#[cfg(test)]
 impl RecapUi {
     pub fn exporting(&self) -> bool {
         self.export.is_some()
