@@ -157,6 +157,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
     let p = app.config.lang == Lang::Pt;
     let hits = search(app, &app.cmd_query);
     let mut chosen = None;
+    let mut close = false;
     let screen = ctx.content_rect();
     let width = 520.0f32.min(screen.width() - 60.0);
     let m = theme::modal(ctx, egui::Id::unique("busca")).area(
@@ -183,9 +184,14 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
                 .hint_text(format!("{}  {hint}", ic::MAGNIFYING_GLASS))
                 .desired_width(f32::INFINITY)
                 .font(FontId::proportional(16.0))
-                .margin(vec2(12.0, 10.0)),
+                // O respiro da direita é do botão de fechar.
+                .margin(egui::Margin { left: 12, right: 44, top: 10, bottom: 10 }),
         );
         field.request_focus();
+        let spot = Rect::from_center_size(pos2(field.rect.max.x - 22.0, field.rect.center().y), Vec2::splat(30.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(spot), |ui| {
+            close = theme::icon_button(ui, ic::X, 16.0, false, tr(p, "Fechar (Esc)", "Close (Esc)")).clicked();
+        });
         if field.changed() {
             app.cmd_at = 0;
         }
@@ -227,7 +233,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
         app.cmd_query.clear();
         app.cmd_at = 0;
         run(app, cmd);
-    } else if m.should_close() {
+    } else if close || m.should_close() {
         app.cmd_palette_open = false;
     }
 }

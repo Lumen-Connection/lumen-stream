@@ -939,6 +939,14 @@ fn searching_shows_people_songs_and_covers_and_opens_the_profile() {
     for s in ["Artistas", "Harry Styles", "3 músicas", "As It Was"] {
         assert!(has(&texts, s), "falta “{s}” em {texts:?}");
     }
+    // O X do campo fecha com um clique.
+    let icon = egui_phosphor::regular::X;
+    let close = texts.iter().find(|(s, r)| s == icon && r.max.y < 160.0 && r.max.x < 920.0).expect("falta o botão de fechar").1;
+    h.click(close.center(), PointerButton::Primary);
+    assert!(!h.app.cmd_palette_open, "o X fecha a busca");
+    h.app.cmd_palette_open = true;
+    h.app.cmd_query = "harry".into();
+    h.frame(vec![]);
     // Seta e Enter: a segunda linha é uma música, a primeira é o artista.
     h.key(egui::Key::ArrowDown);
     assert_eq!(h.app.cmd_at, 1);
