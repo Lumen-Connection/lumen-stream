@@ -13,6 +13,7 @@ macro_rules! brand {
 
 mod app;
 mod applog;
+mod backup;
 mod config;
 mod db;
 mod download;
@@ -31,6 +32,12 @@ fn main() -> eframe::Result<()> {
 
     applog::info(concat!(brand!(), " iniciado"));
     updater::cleanup_leftovers();
+    if let Some(done) = backup::apply_pending(&paths::data_dir()) {
+        match done {
+            Ok(()) => applog::info("backup restaurado"),
+            Err(e) => applog::error(&format!("restauração do backup: {e}")),
+        }
+    }
     let cfg = config::settings::Config::load();
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([cfg.win_w, cfg.win_h])
