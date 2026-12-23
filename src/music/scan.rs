@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use lofty::file::AudioFile;
 use lofty::prelude::{Accessor, ItemKey, TaggedFileExt};
 
-use super::library::{Library, NewTrack};
+use super::library::{Extra, Library, NewTrack};
 
 const EXTENSIONS: [&str; 14] = [
     "mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav", "wma", "aiff", "aif", "ape", "wv",
@@ -51,6 +51,23 @@ pub fn read(path: &Path) -> NewTrack {
             t.title = clean(tag.title());
             t.artist = clean(tag.artist());
             t.album = clean(tag.album());
+            let text = |k| tag.get_string(k).unwrap_or_default().trim().to_string();
+            let number = |k| leading_number(&text(k));
+            t.extra = Extra {
+                genre: clean(tag.genre()),
+                year: match number(ItemKey::Year) {
+                    0 => number(ItemKey::RecordingDate),
+                    y => y,
+                },
+                track_no: tag.track().unwrap_or(0) as i64,
+                disc_no: tag.disk().unwrap_or(0) as i64,
+                bpm: match number(ItemKey::IntegerBpm) {
+                    0 => number(ItemKey::Bpm),
+                    n => n,
+                },
+                album_artist: text(ItemKey::AlbumArtist),
+                read: true,
+            };
         }
     }
     if t.title.is_empty() {
@@ -62,6 +79,68 @@ pub fn read(path: &Path) -> NewTrack {
         }
     }
     t
+}
+
+/// O que a biblioteca guarda das etiquetas editadas na tela.
+pub fn extra_of(t: &crate::download::engine::AudioTags) -> super::library::Extra {
+    super::library::Extra {
+        genre: t.genre.trim().to_string(),
+        year: leading_number(&t.year),
+        track_no: leading_number(&t.track),
+        bpm: leading_number(&t.bpm),
+        album_artist: t.album_artist.trim().to_string(),
+        read: true,
+        ..Default::default()
+    }
+}
+
+/// "1997-08-12" → 1997, "128.02" → 128. Sem número no começo, 0.
+pub fn leading_number(s: &str) -> i64 {
+    let digits: String = s.trim().chars().take_while(char::is_ascii_digit).take(6).collect();
+    digits.parse().unwrap_or(0)
+}
+
+/// Lê os arquivos que ainda não foram: os que vieram de um banco antigo não têm
+/// gênero nem ano, e às vezes nem duração. `ffmpeg` mede o que a leitura não souber.
+/// Devolve quantas durações foram acertadas.
+pub fn read_pending(lib: &Library, ffmpeg: Option<&Path>) -> usize {
+    let mut fixed = 0;
+    for (n, (id, path)) in lib.unread_tracks().into_iter().enumerate() {
+        let file = Path::new(&path);
+        if !file.is_file() {
+            continue;
+        }
+        let mut t = read(file);
+        if t.duration_ms == 0 {
+            t.duration_ms = ffmpeg.and_then(|f| measure(f, file)).unwrap_or(0);
+        }
+        fixed += usize::from(t.duration_ms > 0);
+        lib.set_extra(id, &t.extra, t.duration_ms);
+        // A tela acompanha sem reler a biblioteca a cada arquivo.
+        if n % 50 == 49 {
+            super::library::bump();
+        }
+    }
+    super::library::bump();
+    fixed
+}
+
+fn measure(ffmpeg: &Path, file: &Path) -> Option<i64> {
+    let mut c = std::process::Command::new(ffmpeg);
+    c.args(["-hide_banner", "-i"]).arg(file).stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // sem janela de console
+    }
+    // Sem saída o ffmpeg termina com erro, mas antes conta o que leu.
+    let out = c.output().ok()?;
+    let text = String::from_utf8_lossy(&out.stderr);
+    let clock = text.split("Duration:").nth(1)?.split(',').next()?.trim();
+    let mut parts = clock.split(':');
+    let (h, m, s): (f64, f64, f64) =
+        (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    Some(((h * 3600.0 + m * 60.0 + s) * 1000.0) as i64)
 }
 
 /// `Artista - Título` → as duas partes; sem separador, tudo é título.

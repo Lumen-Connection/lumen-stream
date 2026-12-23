@@ -161,6 +161,23 @@ pub struct Config {
     /// Versão que o usuário mandou pular — o aviso não volta para ela.
     #[serde(default)]
     pub skipped_version: String,
+    /// Última versão cujas novidades foram mostradas.
+    #[serde(default)]
+    pub seen_version: String,
+    /// Fechar a janela deixa a música tocando na bandeja.
+    #[serde(default)]
+    pub close_to_tray: bool,
+    /// Já foi explicado para onde a janela foi.
+    #[serde(default)]
+    pub tray_told: bool,
+    /// Saída de som escolhida: id do sistema e nome. Vazio = a padrão.
+    #[serde(default)]
+    pub output_device: String,
+    #[serde(default)]
+    pub output_name: String,
+    /// Canto do mini player.
+    #[serde(default)]
+    pub mini_pos: Option<(f32, f32)>,
 }
 
 fn default_clip_limit() -> u32 {
@@ -379,6 +396,12 @@ impl Default for Config {
             auto_check_updates: true,
             last_app_update_check: 0,
             skipped_version: String::new(),
+            seen_version: String::new(),
+            close_to_tray: false,
+            tray_told: false,
+            output_device: String::new(),
+            output_name: String::new(),
+            mini_pos: None,
         }
     }
 }

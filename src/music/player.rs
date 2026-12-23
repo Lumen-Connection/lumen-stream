@@ -47,6 +47,8 @@ enum Cmd {
     Stop,
     /// Os controles de som mudaram.
     Sound,
+    /// Saída escolhida; `None` = a padrão do sistema.
+    Device(Option<String>),
     /// Próxima da fila: medir antes de chegar a vez dela.
     Prepare(PathBuf),
     /// Quem entra quando esta acabar, ou ninguém.
@@ -115,6 +117,7 @@ impl Player {
                 crate::paths::data_dir().join("loudness.json"),
             ),
             wake: Box::new(wake),
+            device: None,
             out: None,
             lost: Arc::default(),
             current: None,
@@ -162,6 +165,10 @@ impl Player {
     pub fn set_sound(&self, live: Live) {
         *self.shared.sound.lock().unwrap() = live;
         self.send(Cmd::Sound);
+    }
+
+    pub fn set_device(&self, id: Option<String>) {
+        self.send(Cmd::Device(id));
     }
 
     pub fn prepare(&self, path: &Path) {
@@ -267,6 +274,8 @@ struct Worker {
     wake: Box<dyn Fn() + Send>,
     out: Option<Output>,
     lost: Arc<AtomicBool>,
+    /// Dispositivo escolhido (id do sistema).
+    device: Option<String>,
     current: Option<Current>,
     /// Da música pedida por último.
     generation: u64,
@@ -363,6 +372,13 @@ impl Worker {
                     self.measure(&path);
                 }
             }
+            Cmd::Device(id) => {
+                if self.device != id {
+                    self.device = id;
+                    // O mesmo caminho do fone desconectado: reabre e segue do ponto.
+                    self.lost.store(true, Ordering::Relaxed);
+                }
+            }
             Cmd::Prepare(path) => self.measure(&path),
             Cmd::Next(next) => {
                 // Se não abrir, a troca acontece do jeito comum e o erro aparece lá.
@@ -410,7 +426,7 @@ impl Worker {
             return self.fail("arquivo não encontrado".into());
         }
         if self.out.is_none() {
-            match open_device(self.lost.clone()) {
+            match open_device(self.device.as_deref(), &self.lost) {
                 Ok(device) => self.out = Some(Output { player: None, device }),
                 Err(e) => return self.fail(format!("saída de áudio indisponível: {e}")),
             }
@@ -477,17 +493,35 @@ impl Worker {
     }
 }
 
-fn open_device(lost: Arc<AtomicBool>) -> Result<MixerDeviceSink, String> {
-    let on_error = move |e: rodio::cpal::Error| {
-        crate::applog::error(&format!("áudio: {e}"));
-        lost.store(true, Ordering::Relaxed);
+/// Abre a saída escolhida. Se ela não estiver ligada, toca na padrão do sistema.
+fn open_device(chosen: Option<&str>, lost: &Arc<AtomicBool>) -> Result<MixerDeviceSink, String> {
+    use rodio::cpal::traits::HostTrait;
+    let open = |b: DeviceSinkBuilder| {
+        let lost = lost.clone();
+        let on_error = move |e: rodio::cpal::Error| {
+            crate::applog::error(&format!("áudio: {e}"));
+            lost.store(true, Ordering::Relaxed);
+        };
+        b.with_error_callback(on_error).open_sink_or_fallback()
     };
-    let mut device = DeviceSinkBuilder::from_default_device()
-        .map(|b| b.with_error_callback(on_error))
-        .and_then(|b| b.open_sink_or_fallback())
-        .map_err(|e| e.to_string())?;
+    let device = chosen.and_then(|id| rodio::cpal::default_host().device_by_id(&id.parse().ok()?));
+    let picked = device.and_then(|d| {
+        let opened = DeviceSinkBuilder::from_device(d).and_then(&open);
+        opened.inspect_err(|e| crate::applog::error(&format!("saída escolhida: {e}"))).ok()
+    });
+    let mut device = match picked {
+        Some(d) => d,
+        None => DeviceSinkBuilder::from_default_device().and_then(&open).map_err(|e| e.to_string())?,
+    };
     device.log_on_drop(false);
     Ok(device)
+}
+
+/// Saídas ligadas agora: id do sistema e nome. Pode demorar; chame fora da interface.
+pub fn devices() -> Vec<(String, String)> {
+    use rodio::cpal::traits::{DeviceTrait, HostTrait};
+    let Ok(list) = rodio::cpal::default_host().output_devices() else { return Vec::new() };
+    list.filter_map(|d| Some((d.id().ok()?.to_string(), d.description().ok()?.name().to_string()))).collect()
 }
 
 /// O que os controles de som fazem com uma música.

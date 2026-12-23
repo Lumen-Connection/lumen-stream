@@ -43,6 +43,8 @@ jobs:
       - name: Publicar Release
         uses: softprops/action-gh-release@v2   # cria o Release e anexa os arquivos
         with:
+          # O mesmo texto da tela de novidades; um teste mantém os dois iguais.
+          body_path: docs/novidades/${{ github.ref_name }}.md
           files: |
             dist/*-Setup-*.exe
             lumen-stream-windows.zip

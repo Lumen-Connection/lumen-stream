@@ -74,6 +74,12 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
         Section::System => {
             ui.columns(ncols, |cols| {
                 card_maintenance(&mut cols[0], app, &mut changed);
+                cols[0].add_space(16.0);
+                crate::ui::backup_ui::card(app, ctx, &mut cols[0]);
+                if crate::tray::AVAILABLE {
+                    cols[0].add_space(16.0);
+                    card_window(&mut cols[0], app, &mut changed);
+                }
                 if ncols == 1 {
                     cols[0].add_space(16.0);
                 }
@@ -534,6 +540,23 @@ fn card_convert_engine(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 open::that("https://www.libreoffice.org/download/download/").ok();
             }
         }
+    });
+}
+
+fn card_window(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
+    let p = app.config.lang == crate::ui::i18n::Lang::Pt;
+    theme::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        theme::section_label(ui, crate::ui::widgets::tr(p, "Ao fechar a janela", "When the window closes"));
+        ui.add_space(6.0);
+        let label = crate::ui::widgets::tr(p, "Continuar tocando na bandeja", "Keep playing in the tray");
+        *changed |= theme::check(ui, &mut app.config.close_to_tray, label).changed();
+        let hint = crate::ui::widgets::tr(
+            p,
+            "O app fica no ícone perto do relógio. Um clique traz a janela de volta; o botão direito tem os controles e o Sair.",
+            "The app stays in the icon near the clock. One click brings the window back; right-click for controls and Quit.",
+        );
+        ui.add(egui::Label::new(egui::RichText::new(hint).size(13.0).color(theme::text_muted())).wrap());
     });
 }
 

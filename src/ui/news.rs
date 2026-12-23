@@ -1,0 +1,301 @@
+//! Novidades de cada versão: aparecem uma vez depois de atualizar, por qualquer
+//! caminho, e reabrem pela Ajuda. O mesmo texto vai para o release do GitHub
+//! (`docs/novidades`).
+
+use egui::{RichText, Ui, vec2};
+use egui_phosphor::regular as ic;
+
+use crate::app::{App, Tab};
+use crate::config::settings::Config;
+use crate::ui::i18n::Lang;
+use crate::ui::settings_tab::Section;
+use crate::ui::theme;
+use crate::ui::widgets::tr;
+
+pub const SITE: &str = "https://lumenconnection.com.br/";
+
+#[derive(Clone, Copy)]
+enum Try {
+    Search,
+    Songs,
+    Playlists,
+    Mini,
+    Settings(Section),
+}
+
+struct Item {
+    icon: &'static str,
+    title: (&'static str, &'static str),
+    text: (&'static str, &'static str),
+    /// Leva à tela da novidade.
+    go: Option<Try>,
+}
+
+struct Release {
+    version: &'static str,
+    /// Os destaques, com ícone.
+    main: &'static [Item],
+    /// O resto, em "Ver tudo".
+    more: &'static [(&'static str, &'static str)],
+}
+
+/// Da mais nova para a mais antiga.
+const RELEASES: &[Release] = &[Release {
+    version: "2.6.0",
+    main: &[
+        Item {
+            icon: ic::MICROPHONE_STAGE,
+            title: ("Busca com capas e perfil de artista", "Search with covers, and artist profiles"),
+            text: (
+                "Ctrl+K mostra a capa de cada música. Clique num artista para ver tudo dele: mais tocadas, álbuns e participações.",
+                "Ctrl+K shows each song's cover. Click an artist to see everything they have: most played, albums and features.",
+            ),
+            go: Some(Try::Search),
+        },
+        Item {
+            icon: ic::PENCIL_SIMPLE,
+            title: ("Edite de qualquer lugar", "Edit from anywhere"),
+            text: (
+                "Botão direito na capa ou no título, na barra, na tela cheia e na fila. Selecione várias para editar juntas, com desfazer.",
+                "Right-click the cover or title in the bar, full screen or queue. Select several to edit them together, with undo.",
+            ),
+            go: Some(Try::Songs),
+        },
+        Item {
+            icon: ic::PICTURE_IN_PICTURE,
+            title: ("Mini player", "Mini player"),
+            text: (
+                "Uma janela pequena, sempre por cima, com capa, controles e a letra. Abra com Ctrl+M durante uma música.",
+                "A small always-on-top window with the cover, controls and lyrics. Press Ctrl+M while a song plays.",
+            ),
+            go: Some(Try::Mini),
+        },
+        Item {
+            icon: ic::FUNNEL,
+            title: ("Playlists que se atualizam", "Playlists that update themselves"),
+            text: (
+                "Crie playlists por regras, como gênero e ano, ou acompanhe um link do Spotify ou do YouTube e baixe só o que é novo.",
+                "Build playlists from rules such as genre and year, or follow a Spotify or YouTube link and download only what's new.",
+            ),
+            go: Some(Try::Playlists),
+        },
+        Item {
+            icon: ic::ARCHIVE,
+            title: ("Backup e restauração", "Backup and restore"),
+            text: (
+                "Biblioteca, playlists, histórico e configurações num arquivo só, para trocar de computador sem perder nada.",
+                "Library, playlists, history and settings in a single file, so you can switch computers without losing them.",
+            ),
+            go: Some(Try::Settings(Section::System)),
+        },
+    ],
+    more: &[
+        ("Rádio da música: toca as parecidas da sua biblioteca.", "Song radio: plays similar songs from your library."),
+        ("As listas automáticas também aparecem no Início.", "Automatic lists are on Home too."),
+        ("Limpeza de títulos, com prévia do antes e depois.", "Title clean-up, with a before and after preview."),
+        ("Encontra arquivos que mudaram de pasta e junta músicas repetidas.", "Finds files that moved and merges duplicate songs."),
+        ("Abre e exporta playlists .m3u8.", "Opens and exports .m3u8 playlists."),
+        ("Álbuns na ordem das faixas, separados por artista.", "Albums in track order, kept apart by artist."),
+        ("Artistas separados quando a música tem mais de um, com correção de um clique.", "Artists are split when a song has more than one, with one-click fixes."),
+        ("Continuar tocando na bandeja ao fechar a janela (em Configurações, Sistema).", "Keep playing in the tray when the window closes (Settings, System)."),
+        ("Escolha da saída de som (em Configurações, Som).", "Choose the audio output (Settings, Sound)."),
+        ("Timer para parar no fim da música.", "Sleep timer that stops after the current song."),
+        ("Corrigido: músicas que apareciam com duração zero.", "Fixed: songs that showed a zero length."),
+    ],
+}];
+
+#[derive(Default)]
+pub struct NewsUi {
+    /// Versões na tela, por índice em `RELEASES`.
+    shown: Vec<usize>,
+    all: bool,
+}
+
+fn parse(v: &str) -> semver::Version {
+    // Antes da 2.6.0 a versão vista não era guardada.
+    semver::Version::parse(v).unwrap_or(semver::Version::new(2, 5, 0))
+}
+
+/// O que saiu depois da versão vista, da mais nova para a mais antiga.
+fn since(seen: &str, now: &str) -> Vec<usize> {
+    let (seen, now) = (parse(seen), parse(now));
+    let new = |r: &Release| parse(r.version) > seen && parse(r.version) <= now;
+    (0..RELEASES.len()).filter(|i| new(&RELEASES[*i])).collect()
+}
+
+/// Decide, ao abrir, se há novidade para mostrar. Quem acabou de instalar não vê:
+/// para essa pessoa tudo é novo.
+pub fn at_start(config: &mut Config) -> NewsUi {
+    let now = env!("CARGO_PKG_VERSION");
+    if config.seen_version == now {
+        return NewsUi::default();
+    }
+    let shown = if config.onboarded { since(&config.seen_version, now) } else { Vec::new() };
+    config.seen_version = now.to_string();
+    config.save();
+    NewsUi { shown, all: false }
+}
+
+pub fn open(app: &mut App) {
+    app.news = NewsUi { shown: vec![0], all: false };
+}
+
+enum Act {
+    Close,
+    Site,
+    Try(Try),
+}
+
+pub fn render(app: &mut App, ctx: &egui::Context) {
+    if app.news.shown.is_empty() {
+        return;
+    }
+    let p = app.config.lang == Lang::Pt;
+    let shown = app.news.shown.clone();
+    let mut all = app.news.all;
+    let height = (ctx.content_rect().height() - 240.0).clamp(120.0, 680.0);
+    let (act, close) = crate::ui::library_tab::dialog(ctx, "novidades", 600.0, |ui| {
+        let version = RELEASES[shown[0]].version.trim_end_matches(".0");
+        let title = if p { format!("Novidades do {} {version}", brand!()) } else { format!("What's new in {} {version}", brand!()) };
+        ui.label(theme::title(title, 21.0));
+        ui.add_space(4.0);
+        let mut act = None;
+        egui::ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+            for (n, i) in shown.iter().enumerate() {
+                let r = &RELEASES[*i];
+                if n > 0 {
+                    ui.add_space(14.0);
+                    let v = r.version;
+                    theme::section_label(ui, &if p { format!("Versão {v}") } else { format!("Version {v}") });
+                }
+                for item in r.main {
+                    if let Some(t) = row(ui, item, p) {
+                        act = Some(Act::Try(t));
+                    }
+                }
+                if all {
+                    ui.add_space(6.0);
+                    for (pt, en) in r.more {
+                        let text = RichText::new(format!("•  {}", tr(p, pt, en))).color(theme::text_muted());
+                        ui.add(egui::Label::new(text).wrap());
+                    }
+                }
+            }
+            ui.add_space(8.0);
+            if !all && ui.add(theme::ghost_button(tr(p, "Ver tudo", "See everything"))).clicked() {
+                all = true;
+            }
+        });
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            let site = format!("{}  {}", tr(p, "Conhecer a Lumen Connection", "Discover Lumen Connection"), ic::ARROW_UP_RIGHT);
+            if ui.add(theme::accent_button(&site)).on_hover_text(SITE).clicked() {
+                act = Some(Act::Site);
+            }
+            if ui.add(theme::ghost_button(tr(p, "Começar a usar", "Start using it"))).clicked() {
+                act = Some(Act::Close);
+            }
+        });
+        act
+    });
+    app.news.all = all;
+    match act.or(close.then_some(Act::Close)) {
+        Some(Act::Close) => app.news.shown.clear(),
+        // A janela fica: quem foi ao site ainda não leu o resto.
+        Some(Act::Site) => {
+            open::that(SITE).ok();
+        }
+        Some(Act::Try(t)) => {
+            app.news.shown.clear();
+            go(app, t);
+        }
+        None => {}
+    }
+}
+
+fn row(ui: &mut Ui, item: &Item, p: bool) -> Option<Try> {
+    let mut out = None;
+    ui.add_space(10.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 16.0;
+        let (r, _) = ui.allocate_exact_size(vec2(38.0, 38.0), egui::Sense::hover());
+        ui.painter().rect_filled(r, 10, theme::accent_soft());
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, item.icon, egui::FontId::proportional(19.0), theme::accent_text());
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            let title = RichText::new(tr(p, item.title.0, item.title.1)).font(theme::bold_id(15.0));
+            ui.add(egui::Label::new(title).wrap());
+            let text = RichText::new(tr(p, item.text.0, item.text.1)).size(13.5).color(theme::text_muted());
+            ui.add(egui::Label::new(text).wrap());
+            if let Some(t) = item.go {
+                let label = RichText::new(tr(p, "Experimentar", "Try it")).size(13.0).color(theme::accent_text());
+                if ui.add(egui::Button::new(label).frame(false)).clicked() {
+                    out = Some(t);
+                }
+            }
+        });
+    });
+    out
+}
+
+fn go(app: &mut App, t: Try) {
+    match t {
+        Try::Search => app.cmd_palette_open = true,
+        Try::Songs => app.go(Tab::Songs),
+        Try::Playlists => app.go(Tab::Playlists),
+        Try::Mini if app.music.current().is_some() => app.mini = true,
+        Try::Mini => app.go(Tab::Songs),
+        Try::Settings(s) => {
+            app.go(Tab::Settings);
+            app.settings_section = s;
+        }
+    }
+}
+
+/// O texto do release no GitHub, em português e inglês.
+#[cfg(test)]
+fn markdown(r: &Release) -> String {
+    let side = |p: bool| {
+        let mut s = String::new();
+        for i in r.main {
+            s += &format!("- **{}**: {}\n", tr(p, i.title.0, i.title.1), tr(p, i.text.0, i.text.1));
+        }
+        for (pt, en) in r.more {
+            s += &format!("- {}\n", tr(p, pt, en));
+        }
+        s
+    };
+    format!("## Novidades\n\n{}\n## What's new\n\n{}\n[Lumen Connection]({SITE})\n", side(true), side(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_version_has_news_and_the_release_text_matches() {
+        let now = env!("CARGO_PKG_VERSION");
+        assert_eq!(RELEASES[0].version, now, "escreva as novidades da {now} em ui/news.rs");
+        assert!((3..=5).contains(&RELEASES[0].main.len()));
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("docs/novidades/v{now}.md"));
+        let want = markdown(&RELEASES[0]);
+        if std::env::var("ESCREVER_NOVIDADES").is_ok() {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, &want).unwrap();
+        }
+        let have = std::fs::read_to_string(&file).unwrap_or_default().replace("\r\n", "\n");
+        assert_eq!(have, want, "rode o teste com ESCREVER_NOVIDADES=1 para atualizar {}", file.display());
+    }
+
+    #[test]
+    fn news_show_once_after_an_update_and_never_on_a_new_install() {
+        assert_eq!(since("", "2.6.0"), [0], "quem vem da 2.5, que não guardava a versão vista");
+        assert_eq!(since("2.6.0", "2.6.0"), Vec::<usize>::new());
+        assert_eq!(since("2.5.0", "2.5.9"), Vec::<usize>::new(), "nada do futuro");
+        let mut c = Config { onboarded: true, ..Default::default() };
+        assert_eq!(at_start(&mut c).shown, [0]);
+        assert!(at_start(&mut c).shown.is_empty(), "uma vez só");
+        let mut c = Config { onboarded: false, ..Default::default() };
+        assert!(at_start(&mut c).shown.is_empty(), "instalação nova");
+    }
+}

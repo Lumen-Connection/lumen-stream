@@ -62,6 +62,18 @@ pub struct App {
     pub qr_window: Option<(String, egui::TextureHandle)>,
     pub pdf_reorder: Option<(PathBuf, String)>,
     pub tag_editor: Option<TagEditState>,
+    pub batch: crate::ui::batch::BatchUi,
+    /// Fechando de verdade, e não indo para a bandeja.
+    pub quitting: bool,
+    /// Existe enquanto a janela está escondida na bandeja.
+    pub tray: Option<crate::tray::Tray>,
+    pub mini: bool,
+    pub mini_open: bool,
+    /// Onde o mini player abriu.
+    pub mini_at: Option<(f32, f32)>,
+    pub outputs: crate::ui::sound_card::Outputs,
+    pub news: crate::ui::news::NewsUi,
+    pub backup: crate::ui::backup_ui::BackupUi,
     /// LRC gerado, em revisão antes de virar o `.lrc` da música.
     pub lrc_draft: Option<crate::ui::lrc_editor::LrcDraft>,
     pub lrc_incoming: crate::ui::lrc_editor::Incoming,
@@ -98,6 +110,9 @@ pub struct App {
     pub deps_requested: bool,
     pub cmd_palette_open: bool,
     pub cmd_query: String,
+    /// Linha marcada na busca.
+    pub cmd_at: usize,
+    pub repair: crate::ui::repair_ui::RepairUi,
     pub restyle: bool,
     /// Tema do sistema, para o modo "Sistema".
     system_dark: bool,
@@ -122,7 +137,7 @@ pub struct App {
     pub update_banner_closed: bool,
     style_set: bool,
     update_checked: bool,
-    config_dirty: bool,
+    pub config_dirty: bool,
     pub live_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub live_started: Option<std::time::Instant>,
     /// Cache do histórico ativo. Recarregado só quando a época de escrita muda
@@ -141,11 +156,21 @@ pub struct App {
     pending_window_size: Option<(f32, f32, std::time::Instant)>,
 }
 
+/// O que o botão "Desfazer" de um aviso desfaz.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Undo {
+    History(i64),
+    /// Uma edição em lote, pelo número dela.
+    Batch(i64),
+    /// Uma correção de artista e o valor que ela tinha.
+    Artist { name: String, kind: &'static str, before: Option<String> },
+}
+
 pub struct Toast {
     pub text: String,
     pub error: bool,
     pub created: std::time::Instant,
-    pub undo: Option<i64>,
+    pub undo: Option<Undo>,
 }
 
 #[derive(Default)]
@@ -366,6 +391,8 @@ impl App {
             crate::music::Music::new(":memory:".into(), ctx).expect("SQLite em memória")
         });
         music.set_sound(config.sound.live());
+        music.set_device(Some(config.output_device.clone()).filter(|d| !d.is_empty()));
+        let news = crate::ui::news::at_start(&mut config);
         if !config.music_folders.is_empty() {
             music.start_scan(config.music_folders.clone(), ctx);
         }
@@ -421,6 +448,15 @@ impl App {
             connection_texture: None,
             pdf_reorder: None,
             tag_editor: None,
+            batch: Default::default(),
+            quitting: false,
+            tray: None,
+            mini: false,
+            mini_open: false,
+            mini_at: None,
+            outputs: Default::default(),
+            news,
+            backup: Default::default(),
             lrc_draft: None,
             lrc_incoming: Arc::default(),
             pasted_lyrics: String::new(),
@@ -450,6 +486,8 @@ impl App {
             deps_requested: false,
             cmd_palette_open: false,
             cmd_query: String::new(),
+            cmd_at: 0,
+            repair: Default::default(),
             restyle: false,
             system_dark: true,
             cover_accent: None,
@@ -495,6 +533,7 @@ impl App {
         self.active_tab = tab;
         self.lib.open_playlist = None;
         self.lib.open_smart = None;
+        self.lib.open_rule = None;
         self.lib.group = None;
         self.lib.search.clear();
         self.lib.selected.clear();
@@ -553,12 +592,59 @@ impl App {
     }
 
     /// Tudo que anda sem depender da tela: música, fila de downloads, celular.
+    /// Fechar a janela, com a opção ligada, só a esconde.
+    fn tray_tick(&mut self, ctx: &egui::Context) {
+        use crate::tray::{Act, Shown, Tray};
+        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if closing && self.config.close_to_tray && !self.quitting && self.tray.is_none() {
+            match Tray::new(ctx, &crate::paths::data_dir(), pt) {
+                Ok(t) => {
+                    self.tray = Some(t);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                    self.music.save();
+                    if !std::mem::replace(&mut self.config.tray_told, true) {
+                        self.config.save();
+                        crate::notify::send(
+                            if pt { "Continua tocando na bandeja" } else { "Still playing in the tray" },
+                            if pt {
+                                "Clique no ícone perto do relógio para voltar. Para sair, use o botão direito nele."
+                            } else {
+                                "Click the icon near the clock to come back. To quit, right-click it."
+                            },
+                        );
+                    }
+                }
+                // Sem bandeja, fechar é fechar.
+                Err(e) => crate::applog::error(&format!("bandeja: {e}")),
+            }
+        }
+        let Some(tray) = &mut self.tray else { return };
+        let title = self.music.current().map(|t| crate::ui::widgets::track_line(t)).unwrap_or_default();
+        tray.show(Shown { title, playing: self.music.is_playing() });
+        for act in tray.take() {
+            match act {
+                Act::Show => crate::ui::mini::show_main(self, ctx),
+                Act::Toggle => self.music.toggle(),
+                Act::Next => self.music.next(),
+                Act::Previous => self.music.prev(),
+                Act::Quit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
     fn background(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let ffmpeg = self.engine.as_ref().map(|e| e.ffmpeg_path().to_path_buf());
         self.music.tick(ctx, ffmpeg.as_deref(), self.config.auto_library);
         self.music.attach_media(frame, ctx);
         crate::ui::clip_finder::tick(self);
+        crate::ui::batch::tick(self, ctx);
         self.pump_queue();
+        self.tray_tick(ctx);
 
         if self.config.accent_from_cover {
             let art = self.music.current().map(crate::music::art);
@@ -727,7 +813,26 @@ impl App {
     }
 
     pub fn toast_undo(&mut self, text: impl Into<String>, history_id: i64) {
-        self.push_toast(text.into(), false, Some(history_id));
+        self.push_toast(text.into(), false, Some(Undo::History(history_id)));
+    }
+
+    pub fn toast_with(&mut self, text: impl Into<String>, undo: Undo) {
+        self.push_toast(text.into(), false, Some(undo));
+    }
+
+    pub fn undo(&mut self, what: Undo) {
+        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
+        match what {
+            Undo::History(id) => {
+                self.db.restore_history(id);
+                self.toast(if pt { "Restaurado" } else { "Restored" }, false);
+            }
+            Undo::Batch(batch) => crate::ui::batch::undo(self, batch),
+            Undo::Artist { name, kind, before } => {
+                self.music.lib.restore_artist_rule(&name, kind, before.as_deref());
+                self.toast(if pt { "Desfeito" } else { "Undone" }, false);
+            }
+        }
     }
 
     /// Abre um arquivo baixado: música que está na biblioteca toca aqui mesmo; o
@@ -911,7 +1016,7 @@ impl App {
         self.folders_cache.clone()
     }
 
-    fn push_toast(&mut self, text: String, error: bool, undo: Option<i64>) {
+    fn push_toast(&mut self, text: String, error: bool, undo: Option<Undo>) {
         self.toasts.push(Toast {
             text,
             error,
@@ -1037,35 +1142,54 @@ impl App {
     }
 
     pub fn open_tag_editor(&mut self, path: String) {
-        let mut t = crate::download::engine::read_audio_tags(&path);
-        // Arquivo sem tags: começa pelo que a biblioteca já mostra.
-        if let Some(known) = self.music.by_path(&path) {
-            for (tag, shown) in [(&mut t.title, &known.title), (&mut t.artist, &known.artist), (&mut t.album, &known.album)] {
+        let t = self.current_tags(&path);
+        self.tag_editor = Some(TagEditState::new(path, t));
+    }
+
+    /// As etiquetas do arquivo; o que faltar nele vem do que a biblioteca já mostra.
+    pub fn current_tags(&self, path: &str) -> crate::download::engine::AudioTags {
+        let mut t = crate::download::engine::read_audio_tags(path);
+        if let Some(known) = self.music.by_path(path) {
+            let number = |n: i64| if n > 0 { n.to_string() } else { String::new() };
+            for (tag, shown) in [
+                (&mut t.title, known.title.clone()),
+                (&mut t.artist, known.artist.clone()),
+                (&mut t.album, known.album.clone()),
+                (&mut t.album_artist, known.album_artist.clone()),
+                (&mut t.genre, known.genre.clone()),
+                (&mut t.year, number(known.year)),
+                (&mut t.track, number(known.track_no)),
+                (&mut t.bpm, number(known.bpm)),
+            ] {
                 if tag.trim().is_empty() {
-                    tag.clone_from(shown);
+                    *tag = shown;
                 }
             }
         }
         if t.title.trim().is_empty() {
-            let stem = std::path::Path::new(&path).file_stem().unwrap_or_default();
+            let stem = std::path::Path::new(path).file_stem().unwrap_or_default();
             t.title = stem.to_string_lossy().into_owned();
         }
-        self.tag_editor = Some(TagEditState::new(path, t));
+        t
     }
 
-    pub fn save_tags(&mut self, ed: TagEditState) {
+    /// Grava no arquivo e na biblioteca. O segundo valor diz se a capa ficou
+    /// guardada no app, por o arquivo não a aceitar.
+    pub fn write_song(
+        &mut self,
+        path: &str,
+        t: &crate::download::engine::AudioTags,
+        cover: &crate::download::engine::CoverEdit,
+    ) -> (Result<(), String>, bool) {
         use crate::download::engine::{CoverEdit, write_audio_tags};
-        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
-        let saved = self.music.with_file_free(&ed.path, || {
-            write_audio_tags(&ed.path, &ed.t, &ed.cover).map_err(|e| e.to_string())
-        });
+        let saved = self.music.with_file_free(path, || write_audio_tags(path, t, cover).map_err(|e| e.to_string()));
         // Arquivo que não aceita capa (WebM e outros): ela fica guardada no app.
-        let own = crate::music::covers::own_cover(&ed.path);
+        let own = crate::music::covers::own_cover(path);
         let keep = |bytes: &[u8]| {
             own.parent().map(std::fs::create_dir_all);
             crate::paths::write_atomic(&own, bytes).is_ok()
         };
-        let kept_here = match (&saved, &ed.cover) {
+        let kept_here = match (&saved, cover) {
             (Ok(()), CoverEdit::Set(_) | CoverEdit::Remove) => {
                 let _ = std::fs::remove_file(&own);
                 false
@@ -1075,8 +1199,18 @@ impl App {
             _ => false,
         };
         // O nome vale na biblioteca mesmo quando o formato não guarda etiquetas.
-        self.music.lib.update_tags(&ed.path, ed.t.title.trim(), ed.t.artist.trim(), ed.t.album.trim());
-        self.music.covers.forget(&crate::music::covers::Art::Track(ed.path.clone()));
+        self.music.lib.update_tags(path, t.title.trim(), t.artist.trim(), t.album.trim());
+        self.music.lib.update_extra(path, &crate::music::scan::extra_of(t));
+        if *cover != CoverEdit::Keep {
+            self.music.covers.forget(&crate::music::covers::Art::Track(path.to_string()));
+        }
+        (saved, kept_here)
+    }
+
+    pub fn save_tags(&mut self, ed: TagEditState) {
+        use crate::download::engine::CoverEdit;
+        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
+        let (saved, kept_here) = self.write_song(&ed.path, &ed.t, &ed.cover);
         match saved {
             Ok(()) => self.toast(if pt { "\u{e478} Música atualizada" } else { "\u{e478} Song updated" }, false),
             Err(e) if kept_here => {
@@ -2023,6 +2157,7 @@ impl App {
             Ok(()) => {
                 crate::applog::info("atualização iniciada; fechando o app");
                 self.config.save();
+                self.quitting = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Err(e) => {
@@ -2110,6 +2245,7 @@ impl App {
         if toggle_palette {
             self.cmd_palette_open = !self.cmd_palette_open;
             self.cmd_query.clear();
+            self.cmd_at = 0;
         }
         if self.cmd_palette_open {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2123,6 +2259,9 @@ impl App {
         }
 
         crate::ui::player_ui::shortcuts(self, ctx);
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::M)) {
+            crate::ui::mini::toggle(self);
+        }
 
         let (cycle_next, cycle_prev) = ctx.input(|i| {
             let t = i.modifiers.command && i.key_pressed(egui::Key::Tab);
@@ -2167,8 +2306,11 @@ impl App {
             self.go(tab);
         }
 
+        // Quem está por cima (editor, diálogo, menu) fecha sozinho com o Esc.
+        let covered = ctx.memory(|m| m.top_modal_layer().is_some()) || egui::Popup::is_any_open(ctx);
         if escape && crate::ui::clip_finder::close(self) {
             // Fechou só a janela do clipe.
+        } else if escape && covered {
         } else if escape && self.player_ui.fullscreen {
             self.player_ui.fullscreen = false;
         } else if escape && !self.lib.selected.is_empty() {

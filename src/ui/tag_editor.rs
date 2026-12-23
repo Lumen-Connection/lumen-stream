@@ -107,7 +107,7 @@ const COVER: f32 = 168.0;
 pub fn render(app: &mut App, ctx: &egui::Context) {
     let Some(mut ed) = app.tag_editor.take() else { return };
     let p = app.config.lang == Lang::Pt;
-    let m = egui::Modal::new(egui::Id::unique("editar-musica")).show(ctx, |ui| {
+    let m = theme::modal(ctx, egui::Id::unique("editar-musica")).show(ctx, |ui| {
         ui.set_width(620.0f32.min(ctx.content_rect().width() - 60.0));
         if ed.framing.is_some() {
             return framing(ui, &mut ed, p);
@@ -208,7 +208,10 @@ fn fields(ui: &mut Ui, ed: &mut TagEditState, p: bool, act: &mut Option<Act>) {
     ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
     field(ui, tr(p, "Título", "Title"), &mut t.title);
     field(ui, tr(p, "Artista", "Artist"), &mut t.artist);
-    field(ui, tr(p, "Álbum", "Album"), &mut t.album);
+    ui.columns(2, |c| {
+        field(&mut c[0], tr(p, "Álbum", "Album"), &mut t.album);
+        field(&mut c[1], tr(p, "Artista do álbum", "Album artist"), &mut t.album_artist);
+    });
     ui.columns(2, |c| {
         field(&mut c[0], tr(p, "Gênero", "Genre"), &mut t.genre);
         field(&mut c[1], tr(p, "Ano", "Year"), &mut t.year);
@@ -228,7 +231,7 @@ fn fields(ui: &mut Ui, ed: &mut TagEditState, p: bool, act: &mut Option<Act>) {
     }
 }
 
-fn field(ui: &mut Ui, label: &str, value: &mut String) {
+pub fn field(ui: &mut Ui, label: &str, value: &mut String) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
         let l = ui.label(RichText::new(label).size(12.5).color(theme::text_muted()));
@@ -283,7 +286,7 @@ fn framing(ui: &mut Ui, ed: &mut TagEditState, p: bool) -> Option<Act> {
         let hint = tr(p, "Arraste para posicionar e role para aproximar.", "Drag to position, scroll to zoom.");
         ui.label(RichText::new(hint).size(12.5).color(theme::text_muted()));
         // Cabe também na janela mínima.
-        let side = (ui.ctx().content_rect().height() - 230.0).clamp(180.0, 360.0);
+        let side = (ui.ctx().content_rect().height() - 270.0).clamp(180.0, 360.0);
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
         if resp.dragged() {
             frame.pan(resp.drag_delta(), side, size);

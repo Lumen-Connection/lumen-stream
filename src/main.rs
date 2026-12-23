@@ -13,6 +13,7 @@ macro_rules! brand {
 
 mod app;
 mod applog;
+mod backup;
 mod config;
 mod db;
 mod download;
@@ -22,15 +23,25 @@ mod notify;
 mod paths;
 mod queue;
 mod sync;
+mod tray;
 mod ui;
 mod updater;
 
 fn main() -> eframe::Result<()> {
+    if tray::call_hidden(&paths::data_dir()) {
+        return Ok(());
+    }
     let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
     let _enter = rt.enter();
 
     applog::info(concat!(brand!(), " iniciado"));
     updater::cleanup_leftovers();
+    if let Some(done) = backup::apply_pending(&paths::data_dir()) {
+        match done {
+            Ok(()) => applog::info("backup restaurado"),
+            Err(e) => applog::error(&format!("restauração do backup: {e}")),
+        }
+    }
     let cfg = config::settings::Config::load();
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([cfg.win_w, cfg.win_h])

@@ -443,7 +443,7 @@ fn shuffle_button(app: &mut App, ui: &mut Ui, p: bool) {
 fn cover_of(app: &App, track: i64) -> CoverRef {
     app.music.track(track).map(CoverRef::track).unwrap_or_else(|| {
         let a = theme::accent();
-        CoverRef { art: None, colors: (a, palettes::mix(a, Color32::BLACK, 0.45)), icon: ic::MUSIC_NOTE }
+        CoverRef { art: None, colors: (a, palettes::mix(a, Color32::BLACK, 0.45)), icon: ic::MUSIC_NOTE, round: false }
     })
 }
 

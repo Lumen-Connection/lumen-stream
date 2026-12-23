@@ -342,6 +342,14 @@ pub fn page_header(ui: &mut egui::Ui, heading: &str, subtitle: &str) {
     }
 }
 
+/// Janela de diálogo, com respiro em volta. A margem de fábrica é a dos menus,
+/// apertada demais para texto; em janela baixa ela encolhe para tudo caber.
+pub fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+    let margin = if ctx.content_rect().height() < 600.0 { 16 } else { 26 };
+    let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(margin));
+    egui::Modal::new(id).frame(frame)
+}
+
 pub fn card_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(bg_card())

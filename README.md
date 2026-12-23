@@ -54,13 +54,20 @@ low memory use.
 
 ### Music
 - **Library** by song, album and artist, from your folders and from what you download
+- **Artist pages** with top songs, albums and features, and corrections you can undo when a credit is split wrong
+- **Search palette** (Ctrl + K) with covers, grouped by song, artist, album and playlist
 - **Playlists**, pin the ones you want in the sidebar, likes, play queue with drag to reorder, shuffle, repeat and sleep timer
 - **Import playlists** from public Spotify or YouTube links, matching each song before downloading
 - **Synced lyrics** from embedded tags or `.lrc` files
 - **Gapless playback**, with an optional crossfade of up to 12 seconds
-- **Automatic playlists**: most played, recently added, forgotten likes and never played
+- **Automatic playlists**: most played, recently added, forgotten likes and never played, plus your own built from rules
+- **Followed playlists**: check a Spotify or YouTube link again and download only what is new
+- **Song radio**, M3U import and export, and a sleep timer that can stop at the end of the song
+- **Mini player** always on top, with the current lyric line, and optional playback from the system tray
+- **Library repair**: find missing files, duplicates and wrong durations
+- **Backup and restore** of your library, playlists, history and settings in one file
 - **Recap** of your listening per month and year, with a card you can save as PNG
-- **Edit a song** and its **cover** right in the file: title, artist, album, genre, year, track, key and BPM
+- **Edit a song** and its **cover** right in the file: title, artist, album, genre, year, track, key and BPM. Edit many at once, with undo
 - **Media keys** and system media controls, plus a full-screen player with a vinyl mode
 - **Music videos**: watch a song's video in the full-screen player, from a file or found on YouTube
 - **Phone sync** over your local network, paired with a one-time PIN. Off by default

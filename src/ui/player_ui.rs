@@ -11,7 +11,7 @@ use crate::music::playqueue::Repeat;
 use crate::music::scan::LyricLine;
 use crate::ui::clip_finder;
 use crate::ui::i18n::Lang;
-use crate::ui::library_tab::{View, menu_item, open_group};
+use crate::ui::library_tab::{menu_item, open_artist_of, track_context_menu};
 use crate::ui::theme;
 use crate::ui::widgets::{self, CoverRef, tr};
 
@@ -165,21 +165,29 @@ fn like_button(app: &mut App, ui: &mut Ui, size: f32) {
 fn sleep_button(app: &mut App, ui: &mut Ui) {
     let p = pt(app);
     let left = app.music.sleep_at.map(|t| t.saturating_duration_since(Instant::now()).as_secs() / 60 + 1);
+    let after = app.music.sleep_after_track;
     let tip = match left {
+        None if after => tr(p, "Para no fim desta música", "Stops after this song").to_string(),
         Some(m) if p => format!("Para em {m} min"),
         Some(m) => format!("Stops in {m} min"),
         None => tr(p, "Timer para dormir", "Sleep timer").to_string(),
     };
-    let b = theme::icon_button(ui, ic::MOON, 18.0, left.is_some(), &tip);
+    let b = theme::icon_button(ui, ic::MOON, 18.0, left.is_some() || after, &tip);
     egui::Popup::menu(&b).show(|ui| {
-        ui.set_min_width(160.0);
+        ui.set_min_width(190.0);
+        if menu_item(ui, ic::MUSIC_NOTE, tr(p, "No fim desta música", "After this song")) {
+            app.music.sleep_after_track = true;
+            app.music.sleep_at = None;
+        }
         for m in [15u64, 30, 45, 60, 90] {
             if menu_item(ui, ic::TIMER, &format!("{m} min")) {
                 app.music.sleep_at = Some(Instant::now() + Duration::from_secs(m * 60));
+                app.music.sleep_after_track = false;
             }
         }
-        if left.is_some() && menu_item(ui, ic::X, tr(p, "Desligar timer", "Turn off")) {
+        if (left.is_some() || after) && menu_item(ui, ic::X, tr(p, "Desligar timer", "Turn off")) {
             app.music.sleep_at = None;
+            app.music.sleep_after_track = false;
         }
     });
 }
@@ -188,7 +196,7 @@ fn sleep_button(app: &mut App, ui: &mut Ui) {
 fn title_line(app: &mut App, ui: &mut Ui, width: f32) {
     let p = pt(app);
     let Some(t) = app.music.current().cloned() else { return };
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 19.0), Sense::hover());
+    let (rect, line) = ui.allocate_exact_size(vec2(width, 19.0), Sense::click());
     let cy = rect.center().y;
     let g = theme::elided(ui.painter(), &t.title, theme::bold_id(14.5), theme::text(), width * 0.65);
     let x = rect.min.x + g.size().x + 10.0;
@@ -199,9 +207,10 @@ fn title_line(app: &mut App, ui: &mut Ui, width: f32) {
     let link = ui.interact(at, ui.scope_id().with("artista"), Sense::click());
     let color = if link.hovered() { theme::text() } else { theme::text_muted() };
     ui.painter().galley_with_override_text_color(at.min, g, color);
-    if link.clicked() && !t.artist.is_empty() {
-        app.player_ui.fullscreen = false;
-        open_group(app, View::Artists, t.artist);
+    track_context_menu(app, &line, &t);
+    track_context_menu(app, &link, &t);
+    if link.clicked() {
+        open_artist_of(app, &t);
     }
 }
 
@@ -225,17 +234,21 @@ pub fn render_bar(app: &mut App, root: &mut Ui) {
                 ui.add_space(12.0);
 
                 let vol_w = if full.width() > 900.0 { 96.0 } else { 0.0 };
-                let right_w = 7.0 * 36.0 + 8.0 + vol_w + if vol_w > 0.0 { 4.0 } else { 0.0 };
+                // Em janela estreita o mini player fica no Ctrl+M e na busca.
+                let mini = full.width() > 820.0;
+                let right_w = if mini { 8.0 } else { 7.0 } * 36.0 + 8.0 + vol_w + if vol_w > 0.0 { 4.0 } else { 0.0 };
                 let middle = (ui.available_width() - right_w - 16.0).max(150.0);
                 ui.allocate_ui_with_layout(vec2(middle, BAR_H), Layout::left_to_right(Align::Center), |ui| {
                     ui.set_min_width(middle);
-                    let Some(cover) = app.music.current().map(CoverRef::track) else { return };
+                    let Some(t) = app.music.current().cloned() else { return };
+                    let cover = CoverRef::track(&t);
                     let (r, resp) = ui.allocate_exact_size(Vec2::splat(54.0), Sense::click());
                     widgets::paint_cover(ui, &mut app.music.covers, r, 9, &cover);
                     if resp.hovered() {
                         ui.painter().rect_filled(r, CornerRadius::same(9), Color32::from_black_alpha(120));
                         ui.painter().text(r.center(), Align2::CENTER_CENTER, ic::ARROWS_OUT_SIMPLE, FontId::proportional(20.0), Color32::WHITE);
                     }
+                    track_context_menu(app, &resp, &t);
                     if resp.on_hover_text(tr(p, "Abrir em tela cheia", "Open full screen")).clicked() {
                         app.player_ui.fullscreen = true;
                     }
@@ -256,6 +269,10 @@ pub fn render_bar(app: &mut App, root: &mut Ui) {
                     if theme::icon_button(ui, ic::ARROWS_OUT_SIMPLE, 18.0, false, tr(p, "Tela cheia", "Full screen")).clicked() {
                         app.player_ui.fullscreen = true;
                     }
+                    let tip = tr(p, "Mini player (Ctrl+M)", "Mini player (Ctrl+M)");
+                    if mini && theme::icon_button(ui, ic::PICTURE_IN_PICTURE, 18.0, app.mini, tip).clicked() {
+                        crate::ui::mini::toggle(app);
+                    }
                     let open = app.config.queue_panel;
                     if theme::icon_button(ui, ic::QUEUE, 18.0, open, tr(p, "A seguir e letra", "Up next and lyrics")).clicked() {
                         app.config.queue_panel = !open;
@@ -274,16 +291,16 @@ pub fn render_bar(app: &mut App, root: &mut Ui) {
                     }
                     sleep_button(app, ui);
                     like_button(app, ui, 18.0);
-                    edit_button(app, ui);
+                    edit_button(app, ui, 18.0);
                 });
             });
         });
 }
 
-fn edit_button(app: &mut App, ui: &mut Ui) {
+fn edit_button(app: &mut App, ui: &mut Ui, size: f32) {
     let p = pt(app);
     let Some(path) = app.music.current().filter(|t| !t.missing).map(|t| t.path.clone()) else { return };
-    if theme::icon_button(ui, ic::PENCIL_SIMPLE, 18.0, false, tr(p, "Editar música e capa", "Edit song and cover")).clicked() {
+    if theme::icon_button(ui, ic::PENCIL_SIMPLE, size, false, tr(p, "Editar música e capa", "Edit song and cover")).clicked() {
         app.open_tag_editor(path);
     }
 }
@@ -389,7 +406,7 @@ fn queue_view(app: &mut App, ui: &mut Ui) {
                 } else if r.clicked() {
                     act = Some(QueueAct::PlayUser(i));
                 }
-                if r.drag_started() {
+                if r.drag_started_by(egui::PointerButton::Primary) {
                     app.player_ui.drag = Some((i, i));
                 }
             }
@@ -494,6 +511,7 @@ fn queue_row(app: &mut App, ui: &mut Ui, id: i64, number: &str, kind: Row) -> (e
         remove = b.on_hover_text(tr(p, "Tirar da fila", "Remove from queue")).clicked();
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &t.title));
+    track_context_menu(app, &resp, &t);
     (resp, remove)
 }
 
@@ -502,6 +520,13 @@ fn queue_row(app: &mut App, ui: &mut Ui, id: i64, number: &str, kind: Row) -> (e
 /// Última linha cujo tempo já chegou.
 fn current_line(lines: &[LyricLine], pos_ms: u64) -> Option<usize> {
     lines.iter().rposition(|l| l.at_ms.is_some_and(|t| t <= pos_ms as i64))
+}
+
+/// O verso cantado agora, quando a letra tem tempos.
+pub fn sung_line(app: &mut App) -> Option<String> {
+    let lines = app.music.lyrics()?;
+    let at = current_line(&lines, app.music.song_position_ms()?)?;
+    Some(lines[at].text.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 fn lyrics_view(app: &mut App, ui: &mut Ui, size: f32) {
@@ -651,27 +676,32 @@ pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
         } else {
             app.player_ui.stop_clip_video();
             big_cover(app, ui, art, &t);
+            let on_cover = ui.interact(art, ui.scope_id().with("capa-grande"), Sense::click());
+            track_context_menu(app, &on_cover, &t);
             (side.clamp(300.0_f32.min(left.width()), left.width()), art.max.y)
         };
         let below = Rect::from_min_size(pos2(left.center().x - w / 2.0, bottom + 22.0), vec2(w, controls - 22.0));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(below).layout(Layout::top_down(Align::Min)));
         c.horizontal(|ui| {
-            let tw = w - 48.0;
+            let tw = w - 96.0;
             ui.allocate_ui_with_layout(vec2(tw, 56.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_min_width(tw);
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(egui::Label::new(theme::title(&t.title, 24.0)).truncate()).on_hover_text(&t.title);
+                let name = egui::Label::new(theme::title(&t.title, 24.0)).truncate().sense(Sense::click());
+                let name = ui.add(name).on_hover_text(&t.title);
+                track_context_menu(app, &name, &t);
                 let artist = widgets::artist_label(&t, p);
                 let r = ui.add(
                     egui::Label::new(RichText::new(artist).size(15.5).color(theme::text_muted()))
                         .truncate()
                         .sense(Sense::click()),
                 );
-                if r.clicked() && !t.artist.is_empty() {
-                    app.player_ui.fullscreen = false;
-                    open_group(app, View::Artists, t.artist.clone());
+                track_context_menu(app, &r, &t);
+                if r.clicked() {
+                    open_artist_of(app, &t);
                 }
             });
+            edit_button(app, ui, 22.0);
             like_button(app, ui, 24.0);
         });
         c.add_space(4.0);
