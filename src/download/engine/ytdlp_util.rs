@@ -49,10 +49,15 @@ pub fn is_http_403(stderr: &str) -> bool {
 
 pub fn friendly_error(stderr: &str) -> String {
     let low = stderr.to_lowercase();
-    let known = if low.contains("private video") || low.contains("sign in to confirm") {
+    let known = if low.contains("not a bot") {
+        // "Sign in to confirm you're not a bot": o vídeo é público, quem desconfiou foi o YouTube.
+        Some("O YouTube pediu para confirmar que não é um robô. Espere um pouco e tente de novo, ou use outra rede.")
+    } else if low.contains("private video") {
         Some("Vídeo privado ou que exige login.")
     } else if low.contains("confirm your age") || low.contains("age-restricted") || low.contains("age restricted") {
         Some("Conteúdo com restrição de idade (requer login/cookies).")
+    } else if low.contains("sign in to confirm") {
+        Some("Vídeo privado ou que exige login.")
     } else if low.contains("video unavailable") || low.contains("this video is not available") {
         Some("Vídeo indisponível.")
     } else if low.contains("requested format is not available") {
@@ -290,7 +295,11 @@ mod tests {
         );
         assert_eq!(
             friendly_error("ERROR: Sign in to confirm your age"),
-            "Vídeo privado ou que exige login."
+            "Conteúdo com restrição de idade (requer login/cookies)."
+        );
+        assert_eq!(
+            friendly_error("ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies"),
+            "O YouTube pediu para confirmar que não é um robô. Espere um pouco e tente de novo, ou use outra rede."
         );
         assert_eq!(friendly_error("Video unavailable"), "Vídeo indisponível.");
         assert_eq!(
