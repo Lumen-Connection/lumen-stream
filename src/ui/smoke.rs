@@ -45,6 +45,7 @@ impl Harness {
                     path: format!("/nada/{i}.mp3"),
                     duration_ms: 200_000,
                     liked: i % 3 == 0,
+                    ..Default::default()
                 })
                 .unwrap();
         }

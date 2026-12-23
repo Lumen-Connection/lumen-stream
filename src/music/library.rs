@@ -56,6 +56,14 @@ pub struct Track {
     pub play_count: i64,
     pub last_played_at: i64,
     pub missing: bool,
+    pub genre: String,
+    pub year: i64,
+    /// Posição no disco; 0 = o arquivo não diz.
+    pub track_no: i64,
+    pub disc_no: i64,
+    pub bpm: i64,
+    /// Artista do álbum, quando difere do da música (coletâneas, parcerias).
+    pub album_artist: String,
 }
 
 /// Dados de um arquivo prestes a entrar na biblioteca.
@@ -67,6 +75,20 @@ pub struct NewTrack {
     pub path: String,
     pub duration_ms: i64,
     pub liked: bool,
+    pub extra: Extra,
+}
+
+/// O que ordena, filtra e agrupa, além do nome.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Extra {
+    pub genre: String,
+    pub year: i64,
+    pub track_no: i64,
+    pub disc_no: i64,
+    pub bpm: i64,
+    pub album_artist: String,
+    /// O arquivo já foi lido. Falso em quem veio de um banco antigo.
+    pub read: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -114,7 +136,8 @@ pub struct Library {
 }
 
 const TRACK_COLS: &str = "id, title, artist, album, file_path, duration_ms, cover_color1, \
-     cover_color2, liked, liked_at, added_at, play_count, last_played_at, missing";
+     cover_color2, liked, liked_at, added_at, play_count, last_played_at, missing, \
+     genre, year, track_no, disc_no, bpm, album_artist";
 
 fn track_from(row: &Row) -> rusqlite::Result<Track> {
     Ok(Track {
@@ -132,6 +155,12 @@ fn track_from(row: &Row) -> rusqlite::Result<Track> {
         play_count: row.get(11)?,
         last_played_at: row.get(12)?,
         missing: row.get::<_, i64>(13)? != 0,
+        genre: row.get(14)?,
+        year: row.get(15)?,
+        track_no: row.get(16)?,
+        disc_no: row.get(17)?,
+        bpm: row.get(18)?,
+        album_artist: row.get(19)?,
     })
 }
 
@@ -233,6 +262,36 @@ impl Library {
                 fps_den INTEGER NOT NULL,
                 seen_at INTEGER NOT NULL DEFAULT 0,
                 keep INTEGER NOT NULL DEFAULT 0
+            );
+            -- Correções da separação de artistas (`artists`) e as fotos escolhidas.
+            CREATE TABLE IF NOT EXISTS artist_rules (
+                name_key TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                value TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (name_key, kind)
+            );
+            CREATE TABLE IF NOT EXISTS artist_images (name_key TEXT PRIMARY KEY, image TEXT NOT NULL);
+            -- Como estavam as etiquetas antes de cada edição em lote, para desfazer.
+            CREATE TABLE IF NOT EXISTS tag_undo (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch INTEGER NOT NULL,
+                track_id INTEGER NOT NULL,
+                tags TEXT NOT NULL,
+                cover BLOB
+            );
+            -- De onde a playlist importada veio, e o que já foi mostrado de lá.
+            CREATE TABLE IF NOT EXISTS playlist_sources (
+                playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE,
+                url TEXT NOT NULL,
+                known TEXT NOT NULL DEFAULT '[]',
+                checked_at INTEGER NOT NULL DEFAULT 0
+            );
+            -- Playlists automáticas criadas pela pessoa.
+            CREATE TABLE IF NOT EXISTS rule_playlists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                rules TEXT NOT NULL,
+                created_at INTEGER NOT NULL DEFAULT 0
             );",
         )?;
         // Bancos criados antes de existir a opção de fixar.
@@ -244,6 +303,18 @@ impl Library {
             conn.execute_batch(
                 "ALTER TABLE clips ADD COLUMN seen_at INTEGER NOT NULL DEFAULT 0;
                  ALTER TABLE clips ADD COLUMN keep INTEGER NOT NULL DEFAULT 0",
+            )?;
+        }
+        // Idem para o que a 2.6 passou a ler dos arquivos. `tags_read` = 0 manda reler.
+        if conn.prepare("SELECT tags_read FROM tracks LIMIT 0").is_err() {
+            conn.execute_batch(
+                "ALTER TABLE tracks ADD COLUMN genre TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE tracks ADD COLUMN year INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE tracks ADD COLUMN track_no INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE tracks ADD COLUMN disc_no INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE tracks ADD COLUMN bpm INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE tracks ADD COLUMN album_artist TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE tracks ADD COLUMN tags_read INTEGER NOT NULL DEFAULT 0",
             )?;
         }
         Ok(Library { conn })
@@ -294,7 +365,8 @@ impl Library {
         let now = now_ms();
         self.conn.execute(
             "INSERT INTO tracks (title, artist, album, file_path, duration_ms, cover_color1, \
-             cover_color2, liked, liked_at, added_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+             cover_color2, liked, liked_at, added_at, genre, year, track_no, disc_no, bpm, \
+             album_artist, tags_read) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
             params![
                 t.title,
                 t.artist,
@@ -305,7 +377,14 @@ impl Library {
                 c2,
                 t.liked as i64,
                 if t.liked { now } else { 0 },
-                now
+                now,
+                t.extra.genre,
+                t.extra.year,
+                t.extra.track_no,
+                t.extra.disc_no,
+                t.extra.bpm,
+                t.extra.album_artist,
+                t.extra.read as i64
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -331,6 +410,28 @@ impl Library {
             "UPDATE tracks SET title = ?1, artist = ?2, album = ?3 WHERE file_path = ?4",
             params![title, artist, album, path],
         );
+    }
+
+    /// Grava o que foi lido do arquivo. A duração só entra onde faltava, e o nome
+    /// não é tocado: a pessoa pode tê-lo mudado só no app.
+    pub fn set_extra(&self, id: i64, x: &Extra, duration_ms: i64) {
+        let done = self.conn.execute(
+            "UPDATE tracks SET genre = ?1, year = ?2, track_no = ?3, disc_no = ?4, bpm = ?5, \
+             album_artist = ?6, tags_read = 1, \
+             duration_ms = CASE WHEN duration_ms > 0 THEN duration_ms ELSE ?7 END WHERE id = ?8",
+            params![x.genre, x.year, x.track_no, x.disc_no, x.bpm, x.album_artist, duration_ms, id],
+        );
+        if let Err(e) = done {
+            crate::applog::error(&format!("etiquetas da faixa {id}: {e}"));
+        }
+    }
+
+    /// Faixas que ainda precisam ter o arquivo lido.
+    pub fn unread_tracks(&self) -> Vec<(i64, String)> {
+        self.conn
+            .prepare("SELECT id, file_path FROM tracks WHERE missing = 0 AND tags_read = 0")
+            .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|r| r.flatten().collect()))
+            .unwrap_or_default()
     }
 
     pub fn set_path(&self, old: &str, new: &str) {

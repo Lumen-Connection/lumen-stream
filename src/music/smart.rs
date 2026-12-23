@@ -71,6 +71,7 @@ mod tests {
             play_count: plays,
             last_played_at: played * DAY,
             missing: false,
+            ..Default::default()
         }
     }
 

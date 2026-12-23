@@ -4,6 +4,7 @@
 //! as telas usam. Todo trabalho pesado roda em threads com conexão própria ao
 //! banco; a tela relê quando `library::epoch` muda.
 
+pub mod artists;
 pub mod clip;
 pub mod clip_search;
 pub mod covers;
@@ -85,7 +86,12 @@ pub struct Music {
     index: HashMap<i64, usize>,
     pub playlists: Vec<Playlist>,
     members: HashMap<i64, Vec<i64>>,
+    pub artists: artists::Index,
+    pub artist_rules: artists::Rules,
+    pub artist_images: HashMap<String, String>,
     epoch: u64,
+    /// A leitura dos arquivos antigos já foi disparada nesta sessão.
+    read_started: bool,
 
     volume: f32,
     muted: bool,
@@ -161,7 +167,11 @@ impl Music {
             index: HashMap::new(),
             playlists: Vec::new(),
             members: HashMap::new(),
+            artists: Default::default(),
+            artist_rules: Default::default(),
+            artist_images: HashMap::new(),
             epoch: 0,
+            read_started: false,
             volume: saved.volume.clamp(0.0, 1.0),
             muted: saved.muted,
             sound: sound::Live::default(),
@@ -618,6 +628,10 @@ impl Music {
                 self.apply_volume();
             }
         }
+        if let (false, Some(ffmpeg)) = (self.read_started, ffmpeg) {
+            self.read_started = true;
+            self.read_pending(ffmpeg.to_path_buf(), ctx);
+        }
         self.covers.tick(ctx);
         if self.epoch != library::epoch() {
             self.reload();
@@ -811,6 +825,9 @@ impl Music {
         self.epoch = library::epoch();
         self.tracks = self.lib.tracks();
         self.index = self.tracks.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+        self.artist_rules = self.lib.artist_rules();
+        self.artist_images = self.lib.artist_images();
+        self.artists = artists::Index::build(&self.tracks, &self.artist_rules);
         self.playlists = self.lib.playlists();
         self.members = self.lib.memberships();
         self.clips = self.lib.clips();
@@ -869,6 +886,20 @@ impl Music {
                 Err(_) => Default::default(),
             };
             *state.lock().unwrap() = ScanState::Done(result);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Completa as faixas de bancos antigos. Só o banco muda, nunca o arquivo.
+    fn read_pending(&self, ffmpeg: PathBuf, ctx: &egui::Context) {
+        let (db, ctx) = (self.db_path.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let Ok(lib) = Library::open(&db) else { return };
+            if lib.unread_tracks().is_empty() {
+                return;
+            }
+            let fixed = scan::read_pending(&lib, Some(&ffmpeg));
+            crate::applog::info(&format!("biblioteca: {fixed} faixas lidas de novo"));
             ctx.request_repaint();
         });
     }
