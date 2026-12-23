@@ -259,7 +259,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
     let p = pt(app);
     let Some(run) = &mut app.batch.run else { return };
     let mut stop = false;
-    egui::Modal::new(egui::Id::unique("lote-andamento")).show(ctx, |ui| {
+    theme::modal(ctx, egui::Id::unique("lote-andamento")).show(ctx, |ui| {
         ui.set_width(340.0);
         let title = if run.undoing { tr(p, "Desfazendo…", "Undoing…") } else { tr(p, "Atualizando as músicas…", "Updating songs…") };
         ui.label(theme::title(title, 18.0));
@@ -278,7 +278,7 @@ fn render_edit(app: &mut App, ctx: &egui::Context) {
     let Some(mut ed) = app.batch.edit.take() else { return };
     let p = pt(app);
     let n = ed.ids.len();
-    let m = egui::Modal::new(egui::Id::unique("editar-lote")).show(ctx, |ui| {
+    let m = theme::modal(ctx, egui::Id::unique("editar-lote")).show(ctx, |ui| {
         ui.set_width(560.0f32.min(ctx.content_rect().width() - 60.0));
         let title = if p { format!("Editar {n} músicas") } else { format!("Edit {n} songs") };
         ui.label(theme::title(title, 19.0));
@@ -403,7 +403,7 @@ fn line(ui: &mut Ui, label: &str, f: &mut Field, p: bool) {
 fn render_clean(app: &mut App, ctx: &egui::Context) {
     let Some(mut rows) = app.batch.clean.take() else { return };
     let p = pt(app);
-    let m = egui::Modal::new(egui::Id::unique("limpar-titulos")).show(ctx, |ui| {
+    let m = theme::modal(ctx, egui::Id::unique("limpar-titulos")).show(ctx, |ui| {
         ui.set_width(660.0f32.min(ctx.content_rect().width() - 60.0));
         ui.label(theme::title(tr(p, "Limpar títulos", "Clean up titles"), 19.0));
         let hint = tr(
@@ -420,7 +420,7 @@ fn render_clean(app: &mut App, ctx: &egui::Context) {
                 }
             }
         });
-        let height = (ctx.content_rect().height() - 290.0).clamp(110.0, 420.0);
+        let height = (ctx.content_rect().height() - 330.0).clamp(100.0, 420.0);
         egui::ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show_rows(ui, 46.0, rows.len(), |ui, range| {
             for r in &mut rows[range] {
                 clean_row(ui, r);

@@ -46,7 +46,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
     let had = draft.song.with_extension("lrc").exists();
     // Id fixo: com id novo a cada quadro o campo de texto perderia o foco.
     #[allow(deprecated)]
-    let modal = egui::Modal::new(egui::Id::new("revisar-lrc")).show(ctx, |ui: &mut Ui| {
+    let modal = theme::modal(ctx, egui::Id::new("revisar-lrc")).show(ctx, |ui: &mut Ui| {
         ui.set_width(640.0f32.min(ctx.content_rect().width() - 60.0));
         ui.label(theme::title(s.lrc_title, 19.0));
         if let Some(name) = draft.song.file_name() {

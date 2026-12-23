@@ -153,8 +153,8 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
     let p = app.config.lang == Lang::Pt;
     let shown = app.news.shown.clone();
     let mut all = app.news.all;
-    let height = (ctx.content_rect().height() - 190.0).clamp(120.0, 520.0);
-    let (act, close) = crate::ui::library_tab::dialog(ctx, "novidades", 560.0, |ui| {
+    let height = (ctx.content_rect().height() - 240.0).clamp(120.0, 680.0);
+    let (act, close) = crate::ui::library_tab::dialog(ctx, "novidades", 600.0, |ui| {
         let version = RELEASES[shown[0]].version.trim_end_matches(".0");
         let title = if p { format!("Novidades do {} {version}", brand!()) } else { format!("What's new in {} {version}", brand!()) };
         ui.label(theme::title(title, 21.0));
@@ -181,11 +181,12 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
                     }
                 }
             }
+            ui.add_space(8.0);
             if !all && ui.add(theme::ghost_button(tr(p, "Ver tudo", "See everything"))).clicked() {
                 all = true;
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {
             let site = format!("{}  {}", tr(p, "Conhecer a Lumen Connection", "Discover Lumen Connection"), ic::ARROW_UP_RIGHT);
             if ui.add(theme::accent_button(&site)).on_hover_text(SITE).clicked() {
@@ -214,9 +215,9 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
 
 fn row(ui: &mut Ui, item: &Item, p: bool) -> Option<Try> {
     let mut out = None;
-    ui.add_space(6.0);
+    ui.add_space(10.0);
     ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 12.0;
+        ui.spacing_mut().item_spacing.x = 16.0;
         let (r, _) = ui.allocate_exact_size(vec2(38.0, 38.0), egui::Sense::hover());
         ui.painter().rect_filled(r, 10, theme::accent_soft());
         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, item.icon, egui::FontId::proportional(19.0), theme::accent_text());

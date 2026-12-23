@@ -100,7 +100,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
     }
     let Some((file, m)) = app.backup.confirm.take() else { return };
     let busy = app.busy_for_update();
-    let modal = egui::Modal::new(egui::Id::unique("restaurar-backup")).show(ctx, |ui| {
+    let modal = theme::modal(ctx, egui::Id::unique("restaurar-backup")).show(ctx, |ui| {
         ui.set_width(430.0f32.min(ctx.content_rect().width() - 60.0));
         ui.label(theme::title(tr(p, "Restaurar este backup?", "Restore this backup?"), 19.0));
         let when = chrono::DateTime::from_timestamp(m.created_at, 0).unwrap_or_default().with_timezone(&chrono::Local);

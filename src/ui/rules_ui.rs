@@ -173,7 +173,7 @@ pub fn render_editor(app: &mut App, ctx: &egui::Context) {
                 }
             }
         });
-        let height = (ctx.content_rect().height() - 330.0).clamp(70.0, 260.0);
+        let height = (ctx.content_rect().height() - 370.0).clamp(60.0, 260.0);
         egui::ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show(ui, |ui| rows(ui, &mut r.set.rules, p));
         if ui.add(theme::ghost_button(&format!("{}  {}", ic::PLUS, tr(p, "Outra regra", "Another rule")))).clicked() {
             r.set.rules.push(RuleSet::default().rules[0].clone());

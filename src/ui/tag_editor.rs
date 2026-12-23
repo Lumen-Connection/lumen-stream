@@ -107,7 +107,7 @@ const COVER: f32 = 168.0;
 pub fn render(app: &mut App, ctx: &egui::Context) {
     let Some(mut ed) = app.tag_editor.take() else { return };
     let p = app.config.lang == Lang::Pt;
-    let m = egui::Modal::new(egui::Id::unique("editar-musica")).show(ctx, |ui| {
+    let m = theme::modal(ctx, egui::Id::unique("editar-musica")).show(ctx, |ui| {
         ui.set_width(620.0f32.min(ctx.content_rect().width() - 60.0));
         if ed.framing.is_some() {
             return framing(ui, &mut ed, p);
@@ -286,7 +286,7 @@ fn framing(ui: &mut Ui, ed: &mut TagEditState, p: bool) -> Option<Act> {
         let hint = tr(p, "Arraste para posicionar e role para aproximar.", "Drag to position, scroll to zoom.");
         ui.label(RichText::new(hint).size(12.5).color(theme::text_muted()));
         // Cabe também na janela mínima.
-        let side = (ui.ctx().content_rect().height() - 230.0).clamp(180.0, 360.0);
+        let side = (ui.ctx().content_rect().height() - 270.0).clamp(180.0, 360.0);
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
         if resp.dragged() {
             frame.pan(resp.drag_delta(), side, size);

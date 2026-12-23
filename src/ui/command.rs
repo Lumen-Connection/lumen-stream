@@ -159,7 +159,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
     let mut chosen = None;
     let screen = ctx.content_rect();
     let width = 520.0f32.min(screen.width() - 60.0);
-    let m = egui::Modal::new(egui::Id::unique("busca")).area(
+    let m = theme::modal(ctx, egui::Id::unique("busca")).area(
         egui::Modal::default_area(egui::Id::unique("busca")).anchor(Align2::CENTER_TOP, vec2(0.0, 60.0f32.min(screen.height() * 0.1))),
     );
     let m = m.show(ctx, |ui| {
@@ -190,7 +190,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
             app.cmd_at = 0;
         }
         ui.add_space(4.0);
-        let height = (screen.height() - 190.0).clamp(140.0, 460.0);
+        let height = (screen.height() - 230.0).clamp(140.0, 460.0);
         egui::ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             let mut group = None;

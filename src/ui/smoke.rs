@@ -1044,6 +1044,10 @@ fn repair_and_backup_dialogs_fit_and_ask_first() {
         h.size = size;
         h.overflows();
     }
+    // A janela volta ao centro depois de mudar de tamanho.
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
     let at = h.find("Juntar as repetidas (1)");
     h.click(at, PointerButton::Primary);
     assert!(std::path::Path::new(&path).exists(), "o primeiro clique só pergunta");

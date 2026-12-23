@@ -74,7 +74,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
     let p = app.config.lang == Lang::Pt;
     let slot = app.repair.found.clone();
     let mut found = slot.lock().unwrap();
-    let height = (ctx.content_rect().height() - 210.0).clamp(150.0, 480.0);
+    let height = (ctx.content_rect().height() - 250.0).clamp(150.0, 480.0);
     let (act, close) = dialog(ctx, "conserto", 640.0, |ui| {
         ui.label(theme::title(tr(p, "Arquivos perdidos e repetidas", "Lost files and duplicates"), 19.0));
         let mut act = None;

@@ -1374,7 +1374,7 @@ pub fn render_dialogs(app: &mut App, ctx: &egui::Context) {
 }
 
 pub fn dialog<R>(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
-    let m = egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
+    let m = theme::modal(ctx, egui::Id::unique(id)).show(ctx, |ui| {
         ui.set_width(width.min(ctx.content_rect().width() - 60.0));
         add(ui)
     });
@@ -1577,7 +1577,7 @@ fn import_dialog(app: &mut App, ctx: &egui::Context) {
                     ui.add_enabled(editable, egui::TextEdit::singleline(&mut s.name).desired_width(320.0));
                 });
             }
-            let height = (ctx.content_rect().height() - 360.0).clamp(120.0, 340.0);
+            let height = (ctx.content_rect().height() - 400.0).clamp(100.0, 340.0);
             egui::ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show_rows(
                 ui,
                 40.0,
