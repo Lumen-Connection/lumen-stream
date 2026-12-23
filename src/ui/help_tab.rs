@@ -16,6 +16,11 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         },
     );
     ui.add_space(20.0);
+    let news = if pt { "Ver as novidades desta versão" } else { "See what's new in this version" };
+    if ui.add(theme::ghost_button(news)).clicked() {
+        crate::ui::news::open(app);
+    }
+    ui.add_space(12.0);
 
     let faq: &[(&str, &str)] = if pt {
         &[
@@ -40,9 +45,19 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             ("Por que só algumas playlists aparecem na lateral?",
              "A lateral mostra só as que você fixou. Para fixar ou tirar, clique com o botão direito na playlist (ou no “…” dentro dela) e escolha Fixar na barra lateral. Todas continuam em Playlists."),
             ("Como mudar o nome ou a capa de uma música?",
-             "No Início, passe o mouse na capa e clique no lápis. Em qualquer lista, clique com o botão direito na música e escolha Editar música e capa, ou use o lápis na barra do player. Ao trocar a capa, arraste e aproxime a imagem para enquadrar como quiser. As mudanças vão para o próprio arquivo; se o formato não aceitar etiquetas, mudam só no app."),
+             "Clique com o botão direito na capa ou no nome da música, em qualquer lista, na barra do player, na tela cheia ou na fila, e escolha Editar música e capa. O lápis faz o mesmo. Ao trocar a capa, arraste e aproxime a imagem para enquadrar como quiser. As mudanças vão para o próprio arquivo; se o formato não aceitar etiquetas, mudam só no app."),
             ("O que são as playlists automáticas?",
-             "Em Playlists há quatro listas que o app monta sozinho: mais tocadas, adicionadas há pouco, curtidas que você não ouve há 30 dias e nunca ouvidas. Elas ficam só neste computador."),
+             "Em Playlists há quatro listas que o app monta sozinho: mais tocadas, adicionadas há pouco, curtidas que você não ouve há 30 dias e nunca ouvidas. Elas ficam só neste computador. Em Criar uma por regras você monta a sua, por gênero, ano, artista e outros."),
+            ("Um artista aparece dividido ou junto com outro. Como arrumo?",
+             "Abra o artista e use o menu “…”: É um artista só, Separar artistas, Juntar com outro artista ou Não é artista. Dá para desfazer, e o texto dentro do arquivo não muda."),
+            ("Como edito várias músicas de uma vez?",
+             "Selecione as músicas na lista e escolha Editar. Só muda o que você preencher, e dá para desfazer. Limpar títulos mostra antes como cada nome ficaria."),
+            ("Como levo tudo para outro computador?",
+             "Em Configurações → Sistema, crie um backup e restaure no outro computador. Ele guarda biblioteca, playlists, histórico, capas e configurações; os arquivos de música você copia à parte."),
+            ("Como acompanho uma playlist do Spotify ou do YouTube?",
+             "Importe pelo link em Playlists. Depois, no menu da playlist, use Buscar novidades do link: o app mostra o que entrou e baixa só o que você aprovar."),
+            ("O app pode continuar tocando com a janela fechada?",
+             "Sim. Em Configurações, ligue Continuar tocando na bandeja. Ele fica ao lado do relógio, e por ali você pausa, pula ou sai de vez."),
             ("Como funcionam as transições entre músicas?",
              "Uma música emenda na outra sem pausa. Para misturar o final de uma com o começo da outra, ajuste o crossfade em Configurações → Som. Os clipes ficam de fora."),
             ("Onde vejo minha retrospectiva?",
@@ -73,9 +88,19 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             ("Why do only some playlists show in the sidebar?",
              "The sidebar shows only the ones you pin. To pin or unpin, right-click the playlist (or use “…” inside it) and choose Pin to sidebar. They all stay in Playlists."),
             ("How do I change a song's name or cover?",
-             "On Home, hover the cover and click the pencil. In any list, right-click the song and choose Edit song and cover, or use the pencil in the player bar. When changing the cover, drag and zoom the picture to frame it your way. Changes go into the file itself; if the format can't hold tags, they change in the app only."),
+             "Right-click the cover or the name in any list, the player bar, full screen or the queue, and choose Edit song and cover. The pencil does the same. When changing the cover, drag and zoom the picture to frame it your way. Changes go into the file itself; if the format can't hold tags, they change in the app only."),
             ("What are the automatic playlists?",
-             "Playlists has four lists the app builds on its own: most played, recently added, liked songs you haven't played in 30 days and never played. They stay on this computer."),
+             "Playlists has four lists the app builds on its own: most played, recently added, liked songs you haven't played in 30 days and never played. They stay on this computer. Create one from rules builds your own, by genre, year, artist and more."),
+            ("An artist shows up split, or merged with another. How do I fix it?",
+             "Open the artist and use the “…” menu: It's a single artist, Split artists, Merge with another artist or Not an artist. You can undo it, and the text inside the file never changes."),
+            ("How do I edit several songs at once?",
+             "Select the songs in the list and choose Edit. Only what you fill in changes, and you can undo it. Clean up titles shows each new name first."),
+            ("How do I move everything to another computer?",
+             "In Settings → System, create a backup and restore it on the other computer. It keeps the library, playlists, history, covers and settings; copy the music files yourself."),
+            ("How do I follow a Spotify or YouTube playlist?",
+             "Import it by link in Playlists. Later, use Check the link for new songs in the playlist menu: the app shows what was added and downloads only what you approve."),
+            ("Can it keep playing with the window closed?",
+             "Yes. In Settings, turn on Keep playing in the tray. It stays next to the clock, where you can pause, skip or quit."),
             ("How do transitions between songs work?",
              "One song follows the other with no pause. To blend the end of one into the start of the next, set the crossfade in Settings → Sound. Music videos are left out."),
             ("Where is my recap?",

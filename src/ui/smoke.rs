@@ -1028,6 +1028,17 @@ fn a_rule_playlist_is_made_on_screen() {
 }
 
 #[test]
+fn help_reopens_the_news() {
+    let mut h = Harness::new();
+    h.app.active_tab = crate::app::Tab::Help;
+    h.frame(vec![]);
+    let at = h.find("Ver as novidades desta versão");
+    h.click(at, PointerButton::Primary);
+    h.frame(vec![]);
+    assert!(has(&h.frame(vec![]), "Novidades do Volumen"), "o botão da Ajuda reabre as novidades");
+}
+
+#[test]
 fn repair_and_backup_dialogs_fit_and_ask_first() {
     let mut h = Harness::new();
     let dir = tempfile::tempdir().unwrap();
