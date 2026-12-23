@@ -117,11 +117,12 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         let shortcuts: &[(&str, &str)] = &[
             ("Ctrl + 1..7", if pt { "Ir para uma aba" } else { "Go to a tab" }),
             ("Ctrl + Tab", if pt { "Próxima aba / anterior (+Shift)" } else { "Next tab / previous (+Shift)" }),
-            ("Ctrl + K", if pt { "Buscar músicas, playlists e ações" } else { "Search songs, playlists and actions" }),
+            ("Ctrl + K", if pt { "Buscar músicas, artistas, playlists e ações" } else { "Search songs, artists, playlists and actions" }),
             (if pt { "Espaço" } else { "Space" }, if pt { "Tocar / pausar" } else { "Play / pause" }),
             ("Ctrl + ← →", if pt { "Música anterior / próxima" } else { "Previous / next song" }),
             ("Ctrl + ↑ ↓", "Volume"),
             ("Ctrl + L", if pt { "Curtir a música tocando" } else { "Like the song playing" }),
+            ("Ctrl + M", if pt { "Mini player" } else { "Mini player" }),
             ("F11", if pt { "Tela cheia" } else { "Full screen" }),
             ("Tab", if pt { "Navegar entre campos" } else { "Move between fields" }),
             ("Enter", if pt { "Baixar (campo de URL)" } else { "Download (URL field)" }),

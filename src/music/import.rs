@@ -5,6 +5,7 @@
 //! convence fica desmarcado para o usuário decidir, em vez de baixar a música
 //! errada em silêncio.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -36,6 +37,8 @@ pub enum Phase {
     Matching { done: usize, total: usize },
     Ready,
     Failed,
+    /// Atualizando uma playlist que já tem tudo.
+    UpToDate,
 }
 
 #[derive(Default)]
@@ -44,6 +47,12 @@ pub struct ImportState {
     pub name: String,
     pub items: Vec<Item>,
     pub error: String,
+    /// O link lido, para a playlist lembrar de onde veio.
+    pub source: String,
+    /// Tudo o que estava na lista, inclusive o que não foi mostrado.
+    pub seen: Vec<String>,
+    /// Playlist que recebe as novas, em vez de criar outra.
+    pub target: Option<i64>,
     /// Muda a cada importação; uma busca antiga que termine depois é ignorada.
     generation: u64,
 }
@@ -53,8 +62,47 @@ impl ImportState {
         self.phase == Phase::Ready
     }
 
+    /// O que passa a ser conhecido da lista. Quem não foi achado fica de fora, para
+    /// aparecer de novo na próxima busca.
+    pub fn known(&self) -> Vec<String> {
+        let lost: HashSet<String> =
+            self.items.iter().filter(|i| i.url.is_empty()).map(|i| song_key(&i.title, &i.artist)).collect();
+        self.seen.iter().filter(|k| !lost.contains(*k)).cloned().collect()
+    }
+
     pub fn selected(&self) -> Vec<Item> {
         self.items.iter().filter(|i| i.checked && !i.url.is_empty()).cloned().collect()
+    }
+}
+
+/// Buscar só o que falta numa playlist que já existe.
+pub struct Update {
+    pub playlist: i64,
+    /// O que já foi mostrado deste link.
+    pub known: HashSet<String>,
+    /// As músicas que ela tem (`song_key`): valem mesmo sem o link guardado.
+    pub have: HashSet<String>,
+}
+
+impl Update {
+    fn knows(&self, i: &Item) -> bool {
+        self.known.contains(&i.key()) || self.have.contains(&song_key(&i.title, &i.artist))
+    }
+}
+
+/// Mesma música, ainda que um título venha com "(Official Video)".
+pub fn song_key(title: &str, artist: &str) -> String {
+    let (title, artist) = super::titles::clean(title, artist);
+    let first = super::artists::split(&artist, &Default::default(), &Default::default());
+    let who = first.first().map(|a| super::artists::key(a)).unwrap_or_default();
+    format!("{}|{who}", super::artists::key(&title))
+}
+
+impl Item {
+    /// Identifica o item na lista de origem.
+    fn key(&self) -> String {
+        // Do Spotify o vídeo só vem depois da busca: vale o nome.
+        if self.url.is_empty() { song_key(&self.title, &self.artist) } else { self.url.clone() }
     }
 }
 
@@ -83,11 +131,21 @@ pub fn cancel(state: &Shared) {
     *s = ImportState { generation, ..Default::default() };
 }
 
-pub fn start(state: &Shared, engine: Arc<DownloadEngine>, source: Source, ctx: egui::Context) {
+/// `link` já foi reconhecido por `parse_source`, que deu `source`.
+pub fn start(
+    state: &Shared,
+    engine: Arc<DownloadEngine>,
+    source: Source,
+    link: &str,
+    only_new: Option<Update>,
+    ctx: egui::Context,
+) {
     cancel(state);
     let generation = {
         let mut s = state.lock().unwrap();
         s.phase = Phase::Reading;
+        s.source = link.trim().to_string();
+        s.target = only_new.as_ref().map(|u| u.playlist);
         s.generation
     };
     let state = state.clone();
@@ -111,7 +169,7 @@ pub fn start(state: &Shared, engine: Arc<DownloadEngine>, source: Source, ctx: e
             Source::YouTube(id) => read_youtube(&engine, id).await,
             Source::Spotify { kind, id } => read_spotify(kind, id).await,
         };
-        let (name, items) = match listing {
+        let (name, mut items) = match listing {
             Ok((_, items)) if items.is_empty() => {
                 update(&mut |s| s.phase = Phase::Failed);
                 return;
@@ -126,9 +184,21 @@ pub fn start(state: &Shared, engine: Arc<DownloadEngine>, source: Source, ctx: e
                 return;
             }
         };
+        let seen: Vec<String> = items.iter().map(Item::key).collect();
+        if let Some(u) = &only_new {
+            items.retain(|i| !u.knows(i));
+        }
+        if items.is_empty() {
+            update(&mut |s| {
+                s.seen = seen.clone();
+                s.phase = Phase::UpToDate;
+            });
+            return;
+        }
         let total = items.len();
         let alive = update(&mut |s| {
             s.name = name.clone();
+            s.seen = seen.clone();
             s.items = items.clone();
             s.phase = if spotify { Phase::Matching { done: 0, total } } else { Phase::Ready };
         });
@@ -442,6 +512,19 @@ mod tests {
             Item { url: "v".into(), ..want() },
         ];
         assert_eq!(s.selected().len(), 1, "marcada sem vídeo não vai para download");
+    }
+
+    #[test]
+    fn an_update_skips_what_was_seen_and_what_is_already_there() {
+        let item = |title: &str, url: &str| Item { title: title.into(), artist: "JENNIE".into(), url: url.into(), ..Default::default() };
+        let u = Update {
+            playlist: 1,
+            known: HashSet::from(["https://y/1".to_string()]),
+            have: HashSet::from([song_key("ZEN", "JENNIE")]),
+        };
+        assert!(u.knows(&item("Qualquer", "https://y/1")), "já mostrado");
+        assert!(u.knows(&item("JENNIE - ZEN (Official Video)", "https://y/2")), "já está na playlist");
+        assert!(!u.knows(&item("Like JENNIE", "https://y/3")));
     }
 
     #[test]

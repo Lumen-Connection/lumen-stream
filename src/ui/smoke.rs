@@ -91,6 +91,48 @@ impl Harness {
         let hit = all.iter().find(|(t, _)| t.contains(text));
         hit.unwrap_or_else(|| panic!("“{text}” não está na tela: {:?}", all.iter().map(|x| &x.0).collect::<Vec<_>>())).1.center()
     }
+
+    fn find_exact(&mut self, text: &str) -> Pos2 {
+        let all = self.frame(vec![]);
+        // O de cima da pilha: um diálogo é desenhado depois da tela.
+        let hit = all.iter().rev().find(|(t, _)| t == text);
+        hit.unwrap_or_else(|| panic!("“{text}” não está na tela: {:?}", all.iter().map(|x| &x.0).collect::<Vec<_>>())).1.center()
+    }
+
+    fn key(&mut self, key: egui::Key) {
+        let press = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        self.frame(vec![press(true)]);
+        self.frame(vec![press(false)]);
+        self.frame(vec![]);
+    }
+
+    /// Uma música de verdade, para o que grava no arquivo.
+    fn wav(&mut self, dir: &std::path::Path, title: &str, artist: &str) -> (i64, String) {
+        let file = dir.join(format!("{}.wav", title.replace(['/', '"', ':'], "-")));
+        let mut wav = b"RIFF\x24\x10\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\x10\0\0".to_vec();
+        wav.resize(44 + 0x1000, 0);
+        std::fs::write(&file, wav).unwrap();
+        let path = file.to_string_lossy().to_string();
+        let new = NewTrack { title: title.into(), artist: artist.into(), path: path.clone(), duration_ms: 90_000, ..Default::default() };
+        let (id, _) = self.app.music.lib.add_track(&new).unwrap();
+        self.frame(vec![]);
+        (id, path)
+    }
+
+    /// O que o app faz fora da tela, até o trabalho em lote terminar.
+    fn settle(&mut self) {
+        for _ in 0..200 {
+            super::batch::tick(&mut self.app, &self.ctx.clone());
+            self.frame(vec![]);
+        }
+    }
+
+    fn overflows(&mut self) {
+        self.frame(vec![]);
+        for (t, r) in self.frame(vec![]) {
+            assert!(r.max.x <= self.size.x + 1.0, "“{t}” sai da janela ({r:?})");
+        }
+    }
 }
 
 fn collect(s: &egui::Shape, clip: Rect, out: &mut Vec<(String, Rect)>) {
@@ -175,7 +217,7 @@ fn every_screen_draws_and_the_main_flows_work() {
     let at = h.find("Nova playlist");
     h.click(at, PointerButton::Primary);
     h.frame(vec![Event::Text("Viagem".into())]);
-    let at = h.find("Criar");
+    let at = h.find_exact("Criar");
     h.click(at, PointerButton::Primary);
     assert_eq!(h.app.music.playlists.len(), 1);
     assert_eq!(h.app.music.playlists[0].name, "Viagem");
@@ -321,7 +363,7 @@ fn editing_a_song_changes_the_file_the_list_and_the_cover() {
 #[test]
 fn a_song_can_be_edited_from_the_home_screen() {
     let mut h = Harness::new();
-    h.size = vec2(1440.0, 1400.0);
+    h.size = vec2(1440.0, 1800.0);
     // Sem álbum: vira um cartão só dela em "Adicionadas há pouco".
     let new = NewTrack { title: "Solta".into(), path: "/nada/solta.mp3".into(), ..Default::default() };
     let (id, _) = h.app.music.lib.add_track(&new).unwrap();
@@ -758,4 +800,333 @@ fn the_recap_is_reached_from_home_and_exports_the_card() {
     h.frame(vec![escape]);
     h.frame(vec![]);
     assert!(!h.app.recap.exporting());
+}
+
+#[test]
+fn a_song_can_be_edited_from_the_player_wherever_it_shows() {
+    let mut h = Harness::new();
+    h.size = vec2(1440.0, 860.0);
+    let ids: Vec<i64> = h.app.music.tracks.iter().filter(|t| t.duration_ms == 200_000).map(|t| t.id).take(6).collect();
+    h.app.music.play_all(ids.clone(), "Teste");
+    let title = h.app.music.current().unwrap().title.clone();
+    let next = h.app.music.track(ids[1]).unwrap().title.clone();
+    h.app.go(Tab::Settings);
+    h.app.config.queue_panel = false;
+
+    // Barra de baixo: no título e na capa, que fica à esquerda dele.
+    h.frame(vec![]);
+    let on_title = h.find_exact(&title);
+    let left = |h: &mut Harness, t: &str| h.frame(vec![]).into_iter().filter(|x| x.0 == t).map(|x| x.1.min.x).fold(f32::MAX, f32::min);
+    let on_cover = Pos2::new(left(&mut h, &title) - 30.0, 860.0 - 40.0);
+    for at in [on_title, on_cover] {
+        let menu = h.click(at, PointerButton::Secondary);
+        assert!(has(&menu, "Editar música e capa…"), "botão direito na barra em {at:?}");
+        assert!(!h.app.player_ui.fullscreen, "o direito não abre a tela cheia");
+        h.key(egui::Key::Escape);
+    }
+
+    // Tela cheia: lápis, título, capa grande e a fila, inclusive quem não toca.
+    h.app.player_ui.fullscreen = true;
+    h.frame(vec![]);
+    let pencil = h.find_exact(egui_phosphor::regular::PENCIL_SIMPLE);
+    h.click(pencil, PointerButton::Primary);
+    assert!(h.app.tag_editor.is_some(), "lápis da tela cheia");
+    assert!(has(&h.frame(vec![]), "Editar música"));
+    h.app.tag_editor = None;
+    h.frame(vec![]);
+    for at in [Pos2::new(400.0, 300.0), h.find_exact(&next)] {
+        let menu = h.click(at, PointerButton::Secondary);
+        assert!(has(&menu, "Editar música e capa…"), "botão direito na tela cheia em {at:?}");
+        h.key(egui::Key::Escape);
+    }
+    assert_eq!(h.app.music.queue.current, Some(ids[0]), "nada disso troca a música");
+    // Na fila, quem é editado é quem foi clicado.
+    let at = h.find_exact(&next);
+    h.click(at, PointerButton::Secondary);
+    let item = h.find("Editar música e capa…");
+    h.click(item, PointerButton::Primary);
+    assert_eq!(h.app.tag_editor.as_ref().unwrap().t.title, next);
+}
+
+#[test]
+fn many_songs_change_together_and_go_back() {
+    use crate::music::covers::embedded;
+    let mut h = Harness::new();
+    let dir = tempfile::tempdir().unwrap();
+    let songs: Vec<(i64, String)> = ["JENNIE - ZEN (Official Video)", "Solo"].iter().map(|t| h.wav(dir.path(), t, "JENNIE")).collect();
+    let ids: Vec<i64> = songs.iter().map(|s| s.0).collect();
+    h.app.open_tag_editor(songs[0].1.clone());
+    let mut ed = h.app.tag_editor.take().unwrap();
+    ed.t.genre = "K-pop".into();
+    h.app.save_tags(ed);
+    h.frame(vec![]);
+    assert_eq!(h.app.music.track(ids[0]).unwrap().genre, "K-pop", "o editor atualiza o gênero na biblioteca");
+
+    // Só o que foi preenchido muda.
+    let png = dir.path().join("foto.png");
+    image::RgbaImage::from_pixel(300, 200, image::Rgba([0, 120, 90, 255])).save(&png).unwrap();
+    super::batch::open_edit(&mut h.app, ids.clone());
+    for size in [vec2(700.0, 450.0), vec2(1280.0, 800.0)] {
+        h.size = size;
+        h.overflows();
+        let at = h.find("Aplicar em 2");
+        assert!(at.y < size.y, "o botão cabe na janela");
+    }
+    let ctx = h.ctx.clone();
+    let ed = h.app.batch.edit.as_mut().unwrap();
+    assert_eq!((ed.artist.value.as_str(), ed.genre.value.as_str()), ("JENNIE", ""), "gêneros diferentes ficam em branco");
+    ed.album.value = "Ruby".into();
+    ed.year.value = "2025".into();
+    assert!(super::batch::set_cover(&ctx, ed, &png));
+    let at = h.find("Aplicar em 2");
+    h.click(at, PointerButton::Primary);
+    h.settle();
+    for (id, path) in &songs {
+        let t = h.app.music.track(*id).unwrap();
+        assert_eq!((t.album.as_str(), t.year, t.artist.as_str()), ("Ruby", 2025, "JENNIE"));
+        let tags = crate::download::engine::read_audio_tags(path);
+        assert_eq!((tags.album.as_str(), tags.year.as_str()), ("Ruby", "2025"));
+        assert!(embedded(std::path::Path::new(path)).is_some());
+    }
+    assert_eq!(h.app.music.track(ids[0]).unwrap().genre, "K-pop", "o que não foi tocado fica");
+
+    // Limpar títulos mostra antes, e grava só ao confirmar.
+    super::batch::open_clean(&mut h.app, Some(ids.clone()));
+    let texts = h.frame(vec![]);
+    let texts = if texts.is_empty() { h.frame(vec![]) } else { h.frame(vec![]) };
+    assert!(has(&texts, "ZEN — JENNIE") && has(&texts, "Limpar 1 títulos"), "{texts:?}");
+    assert!(h.app.music.track(ids[0]).unwrap().title.contains("Official"));
+    let at = h.find("Limpar 1 títulos");
+    h.click(at, PointerButton::Primary);
+    h.settle();
+    assert_eq!(h.app.music.track(ids[0]).unwrap().title, "ZEN");
+
+    // Desfaz a limpeza e depois a edição, cada uma por vez.
+    for _ in 0..2 {
+        let (batch, _) = h.app.music.lib.last_undo().unwrap();
+        super::batch::undo(&mut h.app, batch);
+        h.settle();
+    }
+    let t = h.app.music.track(ids[0]).unwrap().clone();
+    assert_eq!((t.title.as_str(), t.album.as_str(), t.year, t.genre.as_str()), ("JENNIE - ZEN (Official Video)", "", 0, "K-pop"));
+    for (_, path) in &songs {
+        assert_eq!(crate::download::engine::read_audio_tags(path).album, "");
+        assert!(embedded(std::path::Path::new(path)).is_none(), "a capa que não existia sai");
+    }
+    assert!(h.app.music.lib.last_undo().is_none());
+    for id in ids {
+        h.app.music.lib.remove_track(id);
+    }
+}
+
+#[test]
+fn searching_shows_people_songs_and_covers_and_opens_the_profile() {
+    let mut h = Harness::new();
+    h.app.music.lib.conn.execute("DELETE FROM artist_rules", []).unwrap();
+    let add = |h: &mut Harness, title: &str, artist: &str| {
+        let new = NewTrack { title: title.into(), artist: artist.into(), path: format!("/nada/{title}.mp3"), duration_ms: 200_000, ..Default::default() };
+        h.app.music.lib.add_track(&new).unwrap().0
+    };
+    let mine = [add(&mut h, "Aperture", "Harry Styles"), add(&mut h, "As It Was", "Harry Styles"), add(&mut h, "Dueto", "Kali Uchis, Harry Styles")];
+    h.app.go(Tab::Home);
+    h.app.cmd_palette_open = true;
+    h.app.cmd_query = "harry".into();
+    for size in [vec2(700.0, 450.0), vec2(1280.0, 800.0)] {
+        h.size = size;
+        h.overflows();
+    }
+    let texts = h.frame(vec![]);
+    for s in ["Artistas", "Harry Styles", "3 músicas", "As It Was"] {
+        assert!(has(&texts, s), "falta “{s}” em {texts:?}");
+    }
+    // Seta e Enter: a segunda linha é uma música, a primeira é o artista.
+    h.key(egui::Key::ArrowDown);
+    assert_eq!(h.app.cmd_at, 1);
+    h.key(egui::Key::ArrowUp);
+    h.key(egui::Key::Enter);
+    assert!(!h.app.cmd_palette_open);
+    assert_eq!(h.app.lib.group.as_deref(), Some("Harry Styles"));
+    let texts = h.frame(vec![]);
+    for s in ["Aperture", "As It Was", "Participações", "Dueto", "3 músicas"] {
+        assert!(has(&texts, s), "falta “{s}” no perfil");
+    }
+    h.size = vec2(700.0, 450.0);
+    h.overflows();
+    h.size = vec2(1280.0, 800.0);
+
+    // Correção com desfazer.
+    super::artist_page::fix(&mut h.app, super::artist_page::Fix::One("Kali Uchis, Harry Styles".into()));
+    h.frame(vec![]);
+    assert_eq!(h.app.music.artists.get("Harry Styles").unwrap().count(), 2);
+    assert_eq!(h.app.music.track(mine[2]).unwrap().artist, "Kali Uchis, Harry Styles", "o texto do arquivo não muda");
+    let undo = h.app.toasts.last().unwrap().undo.clone().unwrap();
+    h.app.undo(undo);
+    h.frame(vec![]);
+    assert_eq!(h.app.music.artists.get("Harry Styles").unwrap().count(), 3);
+
+    // Diálogos das correções, na janela mínima.
+    use super::artist_page::Dialog;
+    h.size = vec2(700.0, 450.0);
+    h.app.lib.artist.dialog = Some(Dialog::Split { raw: "A & B".into(), names: "A\nB".into() });
+    h.overflows();
+    h.app.lib.artist.dialog = Some(Dialog::Merge { name: "Harry Styles".into(), query: "kali".into() });
+    h.overflows();
+    let at = h.find_exact(&format!("{}   Kali Uchis", egui_phosphor::regular::USER));
+    h.click(at, PointerButton::Primary);
+    assert!(h.app.music.artists.get("Harry Styles").is_none_or(|a| a.name == "Kali Uchis"));
+    assert_eq!(h.app.music.artists.get("Kali Uchis").unwrap().count(), 3);
+    h.app.lib.artist.show_rules = true;
+    h.overflows();
+    h.app.music.lib.conn.execute("DELETE FROM artist_rules", []).unwrap();
+    for id in mine {
+        h.app.music.lib.remove_track(id);
+    }
+}
+
+#[test]
+fn automatic_lists_are_on_home_above_jump_back_in() {
+    let mut h = Harness::new();
+    h.size = vec2(1440.0, 1800.0);
+    // A mais antiga: os outros testes olham as do topo.
+    let id = h.app.music.tracks.last().unwrap().id;
+    h.app.music.lib.mark_played(id);
+    h.app.go(Tab::Home);
+    h.frame(vec![]);
+    let (auto, back) = (h.find_exact("Automáticas"), h.find_exact("De volta ao som"));
+    assert!(auto.y < back.y);
+    let card = h.find_exact("Nunca ouvidas");
+    h.click(card, PointerButton::Primary);
+    assert_eq!((h.app.active_tab, h.app.lib.open_smart), (Tab::Playlists, Some(crate::music::smart::Smart::Unheard)));
+}
+
+#[test]
+fn a_rule_playlist_is_made_on_screen() {
+    let mut h = Harness::new();
+    h.app.music.lib.conn.execute("DELETE FROM rule_playlists", []).unwrap();
+    h.size = vec2(1280.0, 1000.0);
+    h.app.go(Tab::Playlists);
+    h.frame(vec![]);
+    let at = h.find("Criar uma por regras");
+    h.click(at, PointerButton::Primary);
+    let r = h.app.lib.rule_edit.as_mut().unwrap();
+    r.name = "Do dois".into();
+    r.set.rules[0] = crate::music::rules::Rule {
+        field: crate::music::rules::Field::Artist,
+        op: crate::music::rules::Op::Contains,
+        value: "Artista 2".into(),
+    };
+    for size in [vec2(700.0, 450.0), vec2(1280.0, 1000.0)] {
+        h.size = size;
+        h.overflows();
+        assert!(h.find_exact("Salvar").y < size.y);
+    }
+    let at = h.find_exact("Salvar");
+    h.click(at, PointerButton::Primary);
+    let texts = h.frame(vec![]);
+    assert!(h.app.lib.open_rule.is_some() && has(&texts, "Do dois") && has(&texts, "Faixa 2") && !has(&texts, "Faixa 3"));
+    h.app.music.lib.conn.execute("DELETE FROM rule_playlists", []).unwrap();
+}
+
+#[test]
+fn repair_and_backup_dialogs_fit_and_ask_first() {
+    let mut h = Harness::new();
+    let dir = tempfile::tempdir().unwrap();
+    let (a, _) = h.wav(dir.path(), "Dobrada", "Banda");
+    let (b, path) = h.wav(dir.path(), "Dobrada (Official Video)", "Banda");
+    super::repair_ui::open(&mut h.app, &h.ctx.clone());
+    for _ in 0..100 {
+        if has(&h.frame(vec![]), "Repetidas") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    for size in [vec2(700.0, 450.0), vec2(1280.0, 800.0)] {
+        h.size = size;
+        h.overflows();
+    }
+    let at = h.find("Juntar as repetidas (1)");
+    h.click(at, PointerButton::Primary);
+    assert!(std::path::Path::new(&path).exists(), "o primeiro clique só pergunta");
+    assert!(has(&h.frame(vec![]), "Confirmar: 1 arquivos para a Lixeira"));
+    let at = h.find_exact("Fechar");
+    h.click(at, PointerButton::Primary);
+    for id in [a, b] {
+        h.app.music.lib.remove_track(id);
+    }
+
+    h.app.backup.confirm = Some((dir.path().join("x.zip"), crate::backup::Manifest { version: "2.6.0".into(), tracks: 3, ..Default::default() }));
+    h.size = vec2(700.0, 450.0);
+    h.overflows();
+    assert!(has(&h.frame(vec![]), "Restaurar e reabrir"));
+    let at = h.find_exact("Cancelar");
+    h.click(at, PointerButton::Primary);
+    assert!(h.app.backup.confirm.is_none());
+}
+
+#[test]
+fn the_news_fit_and_lead_to_each_screen() {
+    let mut h = Harness::new();
+    super::news::open(&mut h.app);
+    for size in [vec2(700.0, 450.0), vec2(1280.0, 900.0)] {
+        h.size = size;
+        for lang in [Lang::En, Lang::Pt] {
+            h.app.config.lang = lang;
+            h.overflows();
+        }
+        assert!(h.find("Conhecer a Lumen Connection").y < size.y);
+    }
+    assert!(!has(&h.frame(vec![]), "Rádio da música"));
+    let at = h.find_exact("Ver tudo");
+    h.click(at, PointerButton::Primary);
+    h.size = vec2(1280.0, 1400.0);
+    h.frame(vec![]);
+    assert!(has(&h.frame(vec![]), "Rádio da música"));
+    let at = h.find_exact("Começar a usar");
+    h.click(at, PointerButton::Primary);
+    assert!(!has(&h.frame(vec![]), "Experimentar"));
+}
+
+#[test]
+fn the_mini_player_shows_the_song_and_its_controls_work() {
+    let mut h = Harness::new();
+    let ids: Vec<i64> = h.app.music.tracks.iter().take(4).map(|t| t.id).collect();
+    h.app.music.play_all(ids.clone(), "Teste");
+    h.app.config.queue_panel = false;
+    // Sem o resto do app em volta: é outra janela.
+    let draw = |h: &mut Harness, events: Vec<Event>| {
+        h.time += 0.05;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(380.0, 124.0))),
+            time: Some(h.time),
+            events,
+            ..Default::default()
+        };
+        let app = &mut h.app;
+        let mut close = false;
+        let out = h.ctx.run_ui(input, |ui| close = super::mini::content(app, ui));
+        let mut texts = Vec::new();
+        for s in &out.shapes {
+            collect(&s.shape, s.clip_rect, &mut texts);
+        }
+        out.drop_without_applying_deltas();
+        (texts, close)
+    };
+    draw(&mut h, vec![]);
+    let (texts, _) = draw(&mut h, vec![]);
+    let title = h.app.music.current().unwrap().title.clone();
+    assert!(has(&texts, &title));
+    for (t, r) in &texts {
+        assert!(r.max.x <= 380.0 && r.max.y <= 124.0, "“{t}” sai do mini player");
+    }
+    let click = |h: &mut Harness, icon: &str| {
+        let (texts, _) = draw(h, vec![]);
+        let at = texts.iter().find(|t| t.0 == icon).unwrap_or_else(|| panic!("falta {icon}")).1.center();
+        let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        draw(h, vec![Event::PointerMoved(at)]);
+        draw(h, vec![press(true)]);
+        draw(h, vec![press(false)]).1
+    };
+    click(&mut h, egui_phosphor::regular::SKIP_FORWARD);
+    assert_eq!(h.app.music.queue.current, Some(ids[1]));
+    assert!(click(&mut h, egui_phosphor::regular::X), "o X fecha só o mini player");
 }

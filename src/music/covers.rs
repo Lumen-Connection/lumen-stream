@@ -246,7 +246,7 @@ pub fn read_art(art: &Art) -> Option<Vec<u8>> {
     }
 }
 
-fn embedded(path: &Path) -> Option<Vec<u8>> {
+pub fn embedded(path: &Path) -> Option<Vec<u8>> {
     if let Some(ape) = crate::download::engine::ape_cover(&path.to_string_lossy()) {
         return Some(ape);
     }

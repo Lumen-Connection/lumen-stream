@@ -412,6 +412,22 @@ impl Library {
         );
     }
 
+    /// O que a edição mudou além do nome. O disco fica: a tela não o edita.
+    pub fn update_extra(&self, path: &str, x: &Extra) {
+        self.write(
+            "UPDATE tracks SET genre = ?1, year = ?2, track_no = ?3, bpm = ?4, album_artist = ?5 WHERE file_path = ?6",
+            params![x.genre, x.year, x.track_no, x.bpm, x.album_artist, path],
+        );
+    }
+
+    /// Quanto cada música já tocou, em milissegundos.
+    pub fn listened_by_track(&self) -> HashMap<i64, i64> {
+        self.conn
+            .prepare("SELECT track_id, SUM(listened_ms) FROM plays GROUP BY track_id")
+            .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|r| r.flatten().collect()))
+            .unwrap_or_default()
+    }
+
     /// Grava o que foi lido do arquivo. A duração só entra onde faltava, e o nome
     /// não é tocado: a pessoa pode tê-lo mudado só no app.
     pub fn set_extra(&self, id: i64, x: &Extra, duration_ms: i64) {
@@ -621,6 +637,40 @@ impl Library {
             .ok();
     }
 
+    /// De onde a playlist veio e o que já foi mostrado de lá.
+    pub fn playlist_source(&self, playlist: i64) -> Option<(String, Vec<String>)> {
+        let row = self.conn.query_row("SELECT url, known FROM playlist_sources WHERE playlist_id = ?1", [playlist], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        });
+        row.ok().map(|(url, known)| (url, serde_json::from_str(&known).unwrap_or_default()))
+    }
+
+    /// Playlists que acompanham um link.
+    pub fn playlist_links(&self) -> HashMap<i64, String> {
+        self.conn
+            .prepare("SELECT playlist_id, url FROM playlist_sources")
+            .and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|r| r.flatten().collect()))
+            .unwrap_or_default()
+    }
+
+    pub fn set_playlist_source(&self, playlist: i64, url: &str, known: &[String]) {
+        self.write(
+            "INSERT OR REPLACE INTO playlist_sources (playlist_id, url, known, checked_at) VALUES (?1, ?2, ?3, ?4)",
+            params![playlist, url, serde_json::to_string(known).unwrap_or_default(), now_ms()],
+        );
+    }
+
+    pub fn last_position(&self, playlist: i64) -> i64 {
+        self.conn
+            .query_row(
+                "SELECT MAX(COALESCE((SELECT MAX(position) FROM playlist_tracks WHERE playlist_id = ?1), 0), \
+                            COALESCE((SELECT MAX(position) FROM playlist_wants WHERE playlist_id = ?1), 0))",
+                [playlist],
+                |r| r.get(0),
+            )
+            .unwrap_or(0)
+    }
+
     pub fn is_wanted(&self, url: &str) -> bool {
         self.conn
             .query_row("SELECT 1 FROM playlist_wants WHERE url = ?1 LIMIT 1", [url], |_| Ok(()))
@@ -685,6 +735,38 @@ impl Library {
                 },
             )
             .unwrap_or(SavedPlayback { volume: 0.8, context_index: -1, ..Default::default() })
+    }
+
+    // --------------------------------------------------- desfazer em lote
+
+    /// Guarda como a música estava antes de uma edição em lote. `cover` só quando a
+    /// capa também muda. Ficam as cinco últimas edições.
+    pub fn save_undo(&self, batch: i64, track: i64, tags: &str, cover: Option<&[u8]>) -> bool {
+        self.conn.execute("DELETE FROM tag_undo WHERE batch NOT IN \
+             (SELECT DISTINCT batch FROM tag_undo WHERE batch <> ?1 ORDER BY batch DESC LIMIT 4) AND batch <> ?1", [batch]).ok();
+        self.conn
+            .execute("INSERT INTO tag_undo (batch, track_id, tags, cover) VALUES (?1, ?2, ?3, ?4)", params![batch, track, tags, cover])
+            .is_ok()
+    }
+
+    /// A última edição em lote: o número dela e quantas músicas mudou.
+    pub fn last_undo(&self) -> Option<(i64, usize)> {
+        self.conn
+            .query_row("SELECT batch, COUNT(*) FROM tag_undo GROUP BY batch ORDER BY batch DESC LIMIT 1", [], |r| {
+                Ok((r.get(0)?, r.get::<_, i64>(1)? as usize))
+            })
+            .ok()
+    }
+
+    pub fn undo_items(&self, batch: i64) -> Vec<(i64, String, Option<Vec<u8>>)> {
+        self.conn
+            .prepare("SELECT track_id, tags, cover FROM tag_undo WHERE batch = ?1 ORDER BY id")
+            .and_then(|mut s| s.query_map([batch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|r| r.flatten().collect()))
+            .unwrap_or_default()
+    }
+
+    pub fn drop_undo(&self, batch: i64) {
+        self.conn.execute("DELETE FROM tag_undo WHERE batch = ?1", [batch]).ok();
     }
 
     pub fn save_playback(&self, s: &SavedPlayback) {

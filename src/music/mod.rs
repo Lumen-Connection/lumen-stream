@@ -4,6 +4,7 @@
 //! as telas usam. Todo trabalho pesado roda em threads com conexão própria ao
 //! banco; a tela relê quando `library::epoch` muda.
 
+pub mod albums;
 pub mod artists;
 pub mod clip;
 pub mod clip_search;
@@ -16,6 +17,11 @@ pub mod lrc;
 pub mod media;
 pub mod player;
 pub mod loudness;
+pub mod m3u;
+pub mod radio;
+pub mod repair;
+pub mod rules;
+pub mod titles;
 pub mod sound;
 pub mod playqueue;
 pub mod scan;
@@ -87,8 +93,14 @@ pub struct Music {
     pub playlists: Vec<Playlist>,
     members: HashMap<i64, Vec<i64>>,
     pub artists: artists::Index,
+    pub albums: albums::Index,
     pub artist_rules: artists::Rules,
     pub artist_images: HashMap<String, String>,
+    /// Playlists que acompanham um link, e o link.
+    pub links: HashMap<i64, String>,
+    /// Playlists por regras e o que há em cada uma agora.
+    pub rule_lists: Vec<rules::RulePlaylist>,
+    rule_ids: HashMap<i64, Vec<i64>>,
     epoch: u64,
     /// A leitura dos arquivos antigos já foi disparada nesta sessão.
     read_started: bool,
@@ -106,6 +118,9 @@ pub struct Music {
     failures: u32,
     saved_at: Instant,
     pub sleep_at: Option<Instant>,
+    /// Parar quando a música de agora acabar.
+    pub sleep_after_track: bool,
+    device: Option<String>,
     showing: Option<Showing>,
     /// Clipe de cada música que tem um.
     clips: HashMap<i64, Clip>,
@@ -168,8 +183,12 @@ impl Music {
             playlists: Vec::new(),
             members: HashMap::new(),
             artists: Default::default(),
+            albums: Default::default(),
             artist_rules: Default::default(),
             artist_images: HashMap::new(),
+            links: HashMap::new(),
+            rule_lists: Vec::new(),
+            rule_ids: HashMap::new(),
             epoch: 0,
             read_started: false,
             volume: saved.volume.clamp(0.0, 1.0),
@@ -182,6 +201,8 @@ impl Music {
             failures: 0,
             saved_at: Instant::now(),
             sleep_at: None,
+            sleep_after_track: false,
+            device: None,
             showing: None,
             clips: HashMap::new(),
             kept_clips: Default::default(),
@@ -202,6 +223,10 @@ impl Music {
         self.index.get(&id).map(|i| &self.tracks[*i])
     }
 
+    pub fn db_path(&self) -> &Path {
+        &self.db_path
+    }
+
     pub fn by_path(&self, path: &str) -> Option<&Track> {
         self.tracks.iter().find(|t| t.path == path)
     }
@@ -212,6 +237,26 @@ impl Music {
 
     pub fn playlist(&self, id: i64) -> Option<&Playlist> {
         self.playlists.iter().find(|p| p.id == id)
+    }
+
+    pub fn rule_ids(&self, id: i64) -> &[i64] {
+        self.rule_ids.get(&id).map_or(&[], |v| v)
+    }
+
+    /// Toca uma música e, depois dela, as parecidas que há na biblioteca.
+    pub fn play_radio(&mut self, id: i64, name: &str) -> usize {
+        let Some(seed) = self.track(id).cloned() else { return 0 };
+        let list = radio::build(&seed, &self.tracks, &self.artists, &self.members, library::now_ms());
+        let n = list.len() - 1;
+        // A ordem da rádio já é a escolhida: embaralhar a desfaria.
+        self.queue.set_shuffle(false);
+        if self.queue.current == Some(id) && self.is_playing() {
+            self.queue.play(id, list, name);
+            self.save();
+        } else {
+            self.play_all(list, name);
+        }
+        n
     }
 
     pub fn playlist_ids(&self, id: i64) -> &[i64] {
@@ -408,6 +453,14 @@ impl Music {
     }
 
     /// Equalizador e normalização escolhidos nas configurações.
+    /// Troca a saída de som sem parar a música. `None` = a padrão do sistema.
+    pub fn set_device(&mut self, id: Option<String>) {
+        self.device = id.clone();
+        if let Some(p) = &self.player {
+            p.set_device(id);
+        }
+    }
+
     pub fn set_sound(&mut self, live: sound::Live) {
         self.sound = live;
         if let Some(p) = &self.player {
@@ -624,6 +677,7 @@ impl Music {
                 let wake = ctx.clone();
                 let player = Player::new(ffmpeg.to_path_buf(), move || wake.request_repaint());
                 player.set_sound(self.sound);
+                player.set_device(self.device.clone());
                 self.player = Some(player);
                 self.apply_volume();
             }
@@ -643,7 +697,11 @@ impl Music {
                 Event::Ended => {
                     self.failures = 0;
                     self.count_play();
-                    self.advance();
+                    if std::mem::take(&mut self.sleep_after_track) {
+                        self.stop_here();
+                    } else {
+                        self.advance();
+                    }
                 }
                 Event::Advanced { id, heard_ms } => self.on_advanced(id, heard_ms),
                 Event::Failed(error) => self.on_failure(error),
@@ -685,7 +743,7 @@ impl Music {
 
     fn next_to_prepare(&self) -> Option<(i64, u64)> {
         // Um clipe tem o som dele e termina do jeito dele.
-        if self.showing.is_some() || self.resume_at.is_some() {
+        if self.showing.is_some() || self.resume_at.is_some() || self.sleep_after_track {
             return None;
         }
         let fade = self.sound.crossfade as u64 * 1000;
@@ -725,6 +783,12 @@ impl Music {
         if self.media.is_none() {
             self.media = Some(MediaKeys::new(window, ctx));
         }
+    }
+
+    /// Hora de dormir: a próxima fica pronta, parada no começo.
+    fn stop_here(&mut self) {
+        self.queue.next(true);
+        self.finish();
     }
 
     fn advance(&mut self) {
@@ -828,7 +892,13 @@ impl Music {
         self.artist_rules = self.lib.artist_rules();
         self.artist_images = self.lib.artist_images();
         self.artists = artists::Index::build(&self.tracks, &self.artist_rules);
+        self.albums = albums::Index::build(&self.tracks, &self.artists);
         self.playlists = self.lib.playlists();
+        self.links = self.lib.playlist_links();
+        self.rule_lists = self.lib.rule_playlists();
+        let now = library::now_ms();
+        let ids = |r: &rules::RulePlaylist| (r.id, r.set.ids(&self.tracks, &self.artists, now));
+        self.rule_ids = self.rule_lists.iter().map(ids).collect();
         self.members = self.lib.memberships();
         self.clips = self.lib.clips();
         self.kept_clips = self.lib.clip_uses().into_iter().filter(|u| u.3).map(|u| u.0).collect();
@@ -1035,6 +1105,45 @@ mod tests {
         let heard: i64 = rows.iter().map(|r| r.0).sum();
         assert!((6_700..=7_300).contains(&heard), "o trecho misturado conta uma vez: {rows:?}");
         assert!(rows.iter().all(|r| r.1 == 1), "{rows:?}");
+    }
+
+    #[test]
+    #[ignore = "toca de verdade"]
+    fn the_timer_stops_at_the_end_and_the_output_changes_mid_song() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("lumen.db");
+        Database::open(&db_path);
+        let ctx = egui::Context::default();
+        let mut m = Music::new(db_path, &ctx).unwrap();
+        m.set_volume(0.0);
+        let ids: Vec<i64> = ["a", "b"]
+            .iter()
+            .map(|name| {
+                let file = dir.path().join(format!("{name}.wav"));
+                let make = ["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=4"];
+                assert!(std::process::Command::new("ffmpeg").args(make).arg(&file).status().unwrap().success());
+                m.lib.add_track(&scan::read(&file)).unwrap().0
+            })
+            .collect();
+        m.tick(&ctx, Some(Path::new("ffmpeg")), false);
+        m.play_all(ids.clone(), "t");
+        m.sleep_after_track = true;
+        let outputs = player::devices();
+        assert!(!outputs.is_empty(), "há saída de som nesta máquina");
+        let started = Instant::now();
+        let mut switched = false;
+        while started.elapsed() < Duration::from_secs(15) && (m.is_playing() || started.elapsed() < Duration::from_secs(1)) {
+            std::thread::sleep(Duration::from_millis(50));
+            m.tick(&ctx, Some(Path::new("ffmpeg")), false);
+            if !switched && m.position_ms() > 1500 {
+                switched = true;
+                m.set_device(Some(outputs[outputs.len() - 1].0.clone()));
+                assert!(m.is_playing() && m.position_ms() > 1400, "segue do mesmo ponto");
+            }
+        }
+        assert!(switched && !m.is_playing(), "parou no fim da primeira");
+        assert!(started.elapsed() > Duration::from_millis(3500), "tocou até o fim: {:?}", started.elapsed());
+        assert_eq!((m.queue.current, m.position_ms(), m.sleep_after_track), (Some(ids[1]), 0, false), "a próxima espera no começo");
     }
 
     /// Toca três tons de 3 s em seguida e devolve o tempo levado e o histórico.

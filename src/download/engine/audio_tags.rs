@@ -1,4 +1,4 @@
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AudioTags {
     pub title: String,
     pub artist: String,
@@ -8,6 +8,7 @@ pub struct AudioTags {
     pub track: String,
     pub bpm: String,
     pub key: String,
+    pub album_artist: String,
 }
 
 pub fn read_audio_tags(path: &str) -> AudioTags {
@@ -35,12 +36,14 @@ pub fn read_audio_tags(path: &str) -> AudioTags {
         .unwrap_or_default()
         .to_string();
     t.key = tag.get_string(ItemKey::InitialKey).unwrap_or_default().to_string();
+    t.album_artist = tag.get_string(ItemKey::AlbumArtist).unwrap_or_default().to_string();
     t
 }
 
 /// O que fazer com a capa ao salvar.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum CoverEdit {
+    #[default]
     Keep,
     /// JPEG pronto, vindo de [`cover_jpeg`].
     Set(Vec<u8>),
@@ -120,6 +123,20 @@ pub fn write_audio_tags(path: &str, t: &AudioTags, cover: &CoverEdit) -> Result<
     use lofty::prelude::{Accessor, ItemKey, TagExt, TaggedFileExt};
     use lofty::tag::{ItemValue, Tag};
 
+    /// Campo vazio apaga a etiqueta: é o que a pessoa vê na tela.
+    fn text(tag: &mut Tag, key: ItemKey, value: &str) {
+        if value.trim().is_empty() {
+            tag.remove_key(key);
+        } else {
+            tag.insert_text(key, value.trim().to_string());
+        }
+    }
+
+    /// Desfazer devolve a capa como era, e ela podia ser PNG.
+    fn kind(bytes: &[u8]) -> MimeType {
+        if bytes.starts_with(b"\x89PNG") { MimeType::Png } else { MimeType::Jpeg }
+    }
+
     let mut tagged = lofty::read_from_path(path)?;
     let tag_type = tagged.primary_tag_type();
     if tagged.primary_tag_mut().is_none() {
@@ -144,23 +161,29 @@ pub fn write_audio_tags(path: &str, t: &AudioTags, cover: &CoverEdit) -> Result<
     } else {
         tag.set_album(t.album.clone());
     }
-    if !t.year.trim().is_empty() {
-        tag.insert_text(ItemKey::Year, t.year.trim().to_string());
+    // Cada formato guarda o ano num campo (o MP3 só aceita a data): os dois dizem a
+    // mesma coisa. Uma data completa do mesmo ano fica como está.
+    let date = tag.get_string(ItemKey::RecordingDate).unwrap_or_default().to_string();
+    text(tag, ItemKey::Year, &t.year);
+    if t.year.trim().is_empty() || !date.starts_with(t.year.trim()) {
+        text(tag, ItemKey::RecordingDate, &t.year);
     }
+    text(tag, ItemKey::AlbumArtist, &t.album_artist);
     if t.genre.trim().is_empty() {
         tag.remove_genre();
     } else {
         tag.set_genre(t.genre.clone());
     }
-    if let Ok(n) = t.track.trim().parse::<u32>() {
-        tag.set_track(n);
+    match t.track.trim().parse::<u32>() {
+        Ok(n) => tag.set_track(n),
+        Err(_) if t.track.trim().is_empty() => tag.remove_track(),
+        Err(_) => {}
     }
-    if !t.bpm.trim().is_empty() {
-        tag.insert_text(ItemKey::IntegerBpm, t.bpm.trim().to_string());
+    if t.bpm.trim().is_empty() {
+        tag.remove_key(ItemKey::Bpm);
     }
-    if !t.key.trim().is_empty() {
-        tag.insert_text(ItemKey::InitialKey, t.key.trim().to_string());
-    }
+    text(tag, ItemKey::IntegerBpm, &t.bpm);
+    text(tag, ItemKey::InitialKey, &t.key);
 
     // WavPack, APE e Musepack guardam a capa numa etiqueta APE que a tag genérica não
     // enxerga: salvar por ela apagaria a capa. Esses ficam para depois do save.
@@ -174,7 +197,7 @@ pub fn write_audio_tags(path: &str, t: &AudioTags, cover: &CoverEdit) -> Result<
     if let (CoverEdit::Set(jpeg), false) = (cover, ape) {
         let picture = Picture::unchecked(jpeg.clone())
             .pic_type(PictureType::CoverFront)
-            .mime_type(MimeType::Jpeg)
+            .mime_type(kind(jpeg))
             .build();
         tag.push_picture(picture);
     }
@@ -186,7 +209,7 @@ pub fn write_audio_tags(path: &str, t: &AudioTags, cover: &CoverEdit) -> Result<
         let item = match cover {
             CoverEdit::Keep => kept,
             CoverEdit::Set(jpeg) => {
-                let pic = Picture::unchecked(jpeg.clone()).pic_type(PictureType::CoverFront).mime_type(MimeType::Jpeg).build();
+                let pic = Picture::unchecked(jpeg.clone()).pic_type(PictureType::CoverFront).mime_type(kind(jpeg)).build();
                 Some(ApeItem::new(APE_FRONT.into(), ItemValue::Binary(pic.as_ape_bytes()))?)
             }
             CoverEdit::Remove => None,
@@ -258,10 +281,21 @@ mod tests {
             t.title = "Maçã №1".into();
             t.artist = "Ação".into();
             t.album = "Disco".into();
+            t.year = "1994".into();
+            t.genre = "Rock".into();
+            t.track = "7".into();
+            t.album_artist = "Banda".into();
             write_audio_tags(&path, &t, &CoverEdit::Set(jpeg.clone())).unwrap_or_else(|e| panic!("{ext}: {e}"));
             let back = read_audio_tags(&path);
             assert_eq!((back.title.as_str(), back.artist.as_str(), back.album.as_str()), ("Maçã №1", "Ação", "Disco"), "{ext}");
             assert_eq!(art().as_deref(), Some(&jpeg[..]), "{ext}: capa");
+
+            assert_eq!((back.year.as_str(), back.genre.as_str(), back.track.as_str(), back.album_artist.as_str()), ("1994", "Rock", "7", "Banda"), "{ext}");
+            // Esvaziar um campo apaga a etiqueta.
+            let blank = AudioTags { year: String::new(), track: String::new(), genre: String::new(), ..t.clone() };
+            write_audio_tags(&path, &blank, &CoverEdit::Keep).unwrap();
+            let back = read_audio_tags(&path);
+            assert_eq!((back.year.as_str(), back.genre.as_str(), back.track.as_str(), back.title.as_str()), ("", "", "", "Maçã №1"), "{ext}: vazio");
 
             // Mexer só no texto preserva a capa; trocar não empilha duas; tirar, tira.
             write_audio_tags(&path, &t, &CoverEdit::Keep).unwrap();

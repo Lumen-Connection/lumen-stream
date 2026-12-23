@@ -12,6 +12,63 @@ const GRAPH_H: f32 = 232.0;
 const AXIS_W: f32 = 52.0;
 const LABEL_H: f32 = 26.0;
 
+/// Saídas de som ligadas, lidas fora da interface.
+#[derive(Default)]
+pub struct Outputs {
+    list: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    read_at: Option<std::time::Instant>,
+}
+
+impl Outputs {
+    /// Relê de tempos em tempos enquanto a tela está aberta: fones vão e vêm.
+    fn read(&mut self, ctx: &egui::Context) -> Vec<(String, String)> {
+        if self.read_at.is_none_or(|t| t.elapsed().as_secs() >= 5) {
+            self.read_at = Some(std::time::Instant::now());
+            let (slot, ctx) = (self.list.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                *slot.lock().unwrap() = crate::music::player::devices();
+                ctx.request_repaint();
+            });
+        }
+        self.list.lock().unwrap().clone()
+    }
+}
+
+fn output(app: &mut App, ui: &mut Ui, p: bool, change: &mut Change) {
+    let list = app.outputs.read(ui.ctx());
+    let auto = tr(p, "Padrão do sistema", "System default");
+    let c = &app.config;
+    let on = list.iter().any(|d| d.0 == c.output_device);
+    let now = match (c.output_device.is_empty(), on || list.is_empty()) {
+        (true, _) => auto.to_string(),
+        (_, true) => c.output_name.clone(),
+        _ if p => format!("{} (desligada)", c.output_name),
+        _ => format!("{} (off)", c.output_name),
+    };
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(tr(p, "Saída de som", "Audio output"));
+        ui.add_space(6.0);
+        let width = 320.0_f32.min(ui.available_width());
+        egui::ComboBox::from_id_salt("saida-de-som").width(width).truncate().selected_text(now).show_ui(ui, |ui| {
+            if ui.selectable_label(app.config.output_device.is_empty(), auto).clicked() {
+                picked = Some(Default::default());
+            }
+            for d in &list {
+                if ui.selectable_label(app.config.output_device == d.0, &d.1).clicked() {
+                    picked = Some(d.clone());
+                }
+            }
+        });
+    });
+    note(ui, tr(p, "Se a saída escolhida for desligada, o som volta para a padrão.", "If the chosen output is unplugged, sound goes back to the default one."));
+    if let Some((id, name)) = picked {
+        app.music.set_device(Some(id.clone()).filter(|x| !x.is_empty()));
+        (app.config.output_device, app.config.output_name) = (id, name);
+        change.save = true;
+    }
+}
+
 /// O que mudou neste quadro: aplicar já, e gravar quando a pessoa soltar.
 #[derive(Default)]
 struct Change {
@@ -52,6 +109,10 @@ pub fn render(app: &mut App, ui: &mut Ui) {
         } else {
             note(ui, tr(p, "Reforce ou reduza graves, médios e agudos.", "Boost or cut bass, mids and treble."));
         }
+        ui.add_space(10.0);
+        ui.separator();
+        ui.add_space(10.0);
+        output(app, ui, p, &mut change);
     });
     if change.apply {
         app.music.set_sound(app.config.sound.live());

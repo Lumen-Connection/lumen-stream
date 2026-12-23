@@ -211,6 +211,10 @@ fn quick_download(app: &mut App, ui: &mut Ui, pt: bool) {
 
 fn shelves(app: &mut App, ui: &mut Ui, pt: bool) {
     const MAX: usize = 12;
+    if !app.music.tracks.is_empty() {
+        shelf_title(ui, tr(pt, "Automáticas", "Automatic"));
+        library_tab::smart_cards(app, ui);
+    }
     let mut recent: Vec<_> = app.music.tracks.iter().filter(|t| t.last_played_at > 0).map(|t| (t.last_played_at, t.id)).collect();
     recent.sort_unstable_by(|a, b| b.cmp(a));
     let recent: Vec<i64> = recent.into_iter().take(MAX).map(|x| x.1).collect();
@@ -247,16 +251,17 @@ fn added_shelf(app: &mut App, ui: &mut Ui, title: &str, pt: bool) {
         let mut cards: Vec<(String, Vec<i64>)> = Vec::new();
         for t in &app.music.tracks {
             let full = cards.len() == cols;
-            match cards.iter_mut().find(|c| !t.album.is_empty() && c.0 == t.album) {
+            let album = app.music.albums.of(t.id).map(|a| a.key.clone()).unwrap_or_default();
+            match cards.iter_mut().find(|c| !album.is_empty() && c.0 == album) {
                 Some(c) => c.1.push(t.id),
                 None if full => {}
-                None => cards.push((t.album.clone(), vec![t.id])),
+                None => cards.push((album, vec![t.id])),
             }
         }
         for (album, ids) in cards {
             let Some(t) = app.music.track(ids[0]).cloned() else { continue };
             let single = ids.len() == 1;
-            let name = if single { &t.title } else { &album };
+            let name = if single { &t.title } else { &t.album };
             let c = widgets::cover_card(ui, &mut app.music.covers, w, &CoverRef::track(&t), name, widgets::artist_label(&t, pt));
             let edit = single && song_actions(app, ui, &c, &t, pt);
             if edit {

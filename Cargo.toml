@@ -1,6 +1,6 @@
 [package]
 name = "lumen-stream"
-version = "2.5.0"
+version = "2.6.0"
 edition = "2024"
 description = "Hub de download de mídias focado em throughput, manipulação segura de arquivos e zero rastreamento. Projeto comunitário Lumen Connection."
 repository = "https://github.com/Lumen-Connection/lumen-stream"
@@ -61,3 +61,7 @@ semver = "1"
 sha2 = "0.11"
 # token e PIN do pareamento com o celular: aleatoriedade do sistema operacional
 getrandom = "0.4"
+
+# ícone na bandeja, para tocar com a janela fechada
+[target."cfg(windows)".dependencies]
+tray-icon = { version = "0.29", default-features = false }

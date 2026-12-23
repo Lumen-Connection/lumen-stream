@@ -36,6 +36,22 @@ pub struct Manifest {
     pub images: HashMap<String, String>,
 }
 
+/// Os avisos daqui em inglês, para a tela.
+const ENGLISH: [(&str, &str); 7] = [
+    ("não é um backup do Volumen", "this isn't a Volumen backup"),
+    ("foi feito numa versão mais nova", "it was made by a newer version"),
+    ("backup grande demais", "the backup is too big"),
+    ("o backup está sem a biblioteca", "the backup has no library in it"),
+    ("a biblioteca do backup está danificada", "the library in the backup is damaged"),
+    ("os ajustes do backup estão danificados", "the settings in the backup are damaged"),
+    ("o arquivo não abriu como zip", "the file didn't open as a zip"),
+];
+
+pub fn explain(error: &str, pt: bool) -> String {
+    let known = ENGLISH.iter().find(|(a, _)| !pt && error.starts_with(a));
+    known.map_or_else(|| error.to_string(), |(a, b)| error.replacen(a, b, 1))
+}
+
 fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -136,7 +152,8 @@ pub fn inspect(file: &Path) -> Result<Manifest, String> {
 }
 
 fn open(file: &Path) -> Result<zip::ZipArchive<std::fs::File>, String> {
-    zip::ZipArchive::new(std::fs::File::open(file).map_err(text)?).map_err(text)
+    zip::ZipArchive::new(std::fs::File::open(file).map_err(text)?)
+        .map_err(|_| "o arquivo não abriu como zip".to_string())
 }
 
 /// Confere e deixa pronto para a próxima abertura.

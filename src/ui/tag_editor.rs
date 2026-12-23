@@ -208,7 +208,10 @@ fn fields(ui: &mut Ui, ed: &mut TagEditState, p: bool, act: &mut Option<Act>) {
     ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
     field(ui, tr(p, "Título", "Title"), &mut t.title);
     field(ui, tr(p, "Artista", "Artist"), &mut t.artist);
-    field(ui, tr(p, "Álbum", "Album"), &mut t.album);
+    ui.columns(2, |c| {
+        field(&mut c[0], tr(p, "Álbum", "Album"), &mut t.album);
+        field(&mut c[1], tr(p, "Artista do álbum", "Album artist"), &mut t.album_artist);
+    });
     ui.columns(2, |c| {
         field(&mut c[0], tr(p, "Gênero", "Genre"), &mut t.genre);
         field(&mut c[1], tr(p, "Ano", "Year"), &mut t.year);
@@ -228,7 +231,7 @@ fn fields(ui: &mut Ui, ed: &mut TagEditState, p: bool, act: &mut Option<Act>) {
     }
 }
 
-fn field(ui: &mut Ui, label: &str, value: &mut String) {
+pub fn field(ui: &mut Ui, label: &str, value: &mut String) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
         let l = ui.label(RichText::new(label).size(12.5).color(theme::text_muted()));

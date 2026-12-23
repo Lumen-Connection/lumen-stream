@@ -37,7 +37,7 @@ pub fn render(app: &mut App, root: &mut egui::Ui) {
             }
             let tab = app.active_tab;
             // Um `id` por aba: cada uma lembra a própria rolagem.
-            let salt = (tab, app.lib.open_playlist, app.lib.open_smart, app.lib.group.clone());
+            let salt = (tab, app.lib.open_playlist, app.lib.open_smart, app.lib.open_rule, app.lib.group.clone());
             egui::ScrollArea::vertical().id_salt(salt).auto_shrink(false).show(ui, |ui| {
                 const MAX_W: f32 = 1240.0;
                 let w = ui.available_width();
@@ -71,8 +71,10 @@ fn render_overlays(app: &mut App, ctx: &egui::Context) {
     render_inspector(app, ctx);
     render_info_window(app, ctx);
     render_qr_window(app, ctx);
-    render_command_palette(app, ctx);
+    crate::ui::command::render(app, ctx);
     crate::ui::tag_editor::render(app, ctx);
+    crate::ui::batch::render(app, ctx);
+    crate::ui::backup_ui::render(app, ctx);
     crate::ui::lrc_editor::render(app, ctx);
     crate::ui::clip_finder::render(app, ctx);
     render_tags_dialog(app, ctx);
@@ -82,6 +84,8 @@ fn render_overlays(app: &mut App, ctx: &egui::Context) {
     render_orphans(app, ctx);
     render_onboarding(app, ctx);
     render_detached(app, ctx);
+    crate::ui::mini::render(app, ctx);
+    crate::ui::news::render(app, ctx);
     crate::ui::library_tab::render_dialogs(app, ctx);
     crate::ui::appearance::render_editor(app, ctx);
     crate::ui::titlebar::chrome(ctx, app.config.lang == crate::ui::i18n::Lang::Pt);
@@ -566,63 +570,6 @@ fn render_tags_dialog(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-fn render_command_palette(app: &mut App, ctx: &egui::Context) {
-    if !app.cmd_palette_open {
-        return;
-    }
-    let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
-    let mut chosen: Option<crate::ui::command::Cmd> = None;
-
-    egui::Window::new(if pt { "Paleta de comandos" } else { "Command palette" })
-        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 90.0))
-        .fixed_size([460.0, 360.0])
-        .collapsible(false)
-        .show(ctx, |ui| {
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut app.cmd_query)
-                    .hint_text(if pt { "Buscar música, playlist ou ação..." } else { "Search songs, playlists or actions..." })
-                    .desired_width(f32::INFINITY),
-            );
-            resp.request_focus();
-
-            let q = app.cmd_query.to_lowercase();
-            let cmds = crate::ui::command::all_commands(pt);
-            let filtered: Vec<_> = cmds
-                .into_iter()
-                .filter(|(label, _)| q.is_empty() || label.to_lowercase().contains(&q))
-                .chain(crate::ui::command::library_matches(app, &app.cmd_query))
-                .collect();
-
-            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                if let Some((_, c)) = filtered.first() {
-                    chosen = Some(*c);
-                }
-            }
-
-            ui.add_space(6.0);
-            egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
-                for (label, cmd) in &filtered {
-                    if ui
-                        .add(
-                            egui::Button::new(egui::RichText::new(label).color(theme::text()))
-                                .fill(theme::bg_card())
-                                .min_size(egui::vec2(ui.available_width(), 30.0)),
-                        )
-                        .clicked()
-                    {
-                        chosen = Some(*cmd);
-                    }
-                }
-            });
-        });
-
-    if let Some(cmd) = chosen {
-        crate::ui::command::run(app, cmd);
-        app.cmd_palette_open = false;
-        app.cmd_query.clear();
-    }
-}
-
 fn render_qr_window(app: &mut App, ctx: &egui::Context) {
     let Some((url, tex)) = app.qr_window.clone() else {
         return;
@@ -770,7 +717,7 @@ fn render_toasts(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
-    let mut undo_id: Option<i64> = None;
+    let mut undo_id: Option<crate::app::Undo> = None;
 
     // Um aviso não pode roubar o clique de quem está usando o app: por padrão
     // toda `Area` captura o ponteiro na sua região, e aí o usuário teria que
@@ -798,12 +745,12 @@ fn render_toasts(app: &mut App, ctx: &egui::Context) {
                                         .color(theme::text())
                                         .size(13.0),
                                 );
-                                if let Some(id) = t.undo {
+                                if let Some(what) = &t.undo {
                                     if ui
                                         .add(theme::ghost_button(if pt { "Desfazer" } else { "Undo" }))
                                         .clicked()
                                     {
-                                        undo_id = Some(id);
+                                        undo_id = Some(what.clone());
                                     }
                                 }
                             });
@@ -812,10 +759,9 @@ fn render_toasts(app: &mut App, ctx: &egui::Context) {
                 }
             });
         });
-    if let Some(id) = undo_id {
-        app.db.restore_history(id);
-        app.toasts.retain(|t| t.undo != Some(id));
-        app.toast(if pt { "Restaurado" } else { "Restored" }, false);
+    if let Some(what) = undo_id {
+        app.toasts.retain(|t| t.undo.as_ref() != Some(&what));
+        app.undo(what);
     }
 }
 

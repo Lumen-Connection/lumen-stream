@@ -55,8 +55,8 @@ pub fn read(path: &Path) -> NewTrack {
             let number = |k| leading_number(&text(k));
             t.extra = Extra {
                 genre: clean(tag.genre()),
-                year: match number(ItemKey::RecordingDate) {
-                    0 => number(ItemKey::Year),
+                year: match number(ItemKey::Year) {
+                    0 => number(ItemKey::RecordingDate),
                     y => y,
                 },
                 track_no: tag.track().unwrap_or(0) as i64,
@@ -79,6 +79,19 @@ pub fn read(path: &Path) -> NewTrack {
         }
     }
     t
+}
+
+/// O que a biblioteca guarda das etiquetas editadas na tela.
+pub fn extra_of(t: &crate::download::engine::AudioTags) -> super::library::Extra {
+    super::library::Extra {
+        genre: t.genre.trim().to_string(),
+        year: leading_number(&t.year),
+        track_no: leading_number(&t.track),
+        bpm: leading_number(&t.bpm),
+        album_artist: t.album_artist.trim().to_string(),
+        read: true,
+        ..Default::default()
+    }
 }
 
 /// "1997-08-12" → 1997, "128.02" → 128. Sem número no começo, 0.

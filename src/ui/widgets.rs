@@ -38,6 +38,11 @@ pub fn summary(pt: bool, count: usize, ms: i64) -> String {
     }
 }
 
+/// "Título — Artista", ou só o título.
+pub fn track_line(t: &Track) -> String {
+    if t.artist.is_empty() { t.title.clone() } else { format!("{} — {}", t.title, t.artist) }
+}
+
 pub fn artist_label(t: &Track, pt: bool) -> &str {
     if t.artist.is_empty() { tr(pt, "Artista desconhecido", "Unknown artist") } else { &t.artist }
 }
@@ -48,6 +53,8 @@ pub struct CoverRef {
     pub art: Option<Art>,
     pub colors: (Color32, Color32),
     pub icon: &'static str,
+    /// Redonda: é gente, não disco.
+    pub round: bool,
 }
 
 impl CoverRef {
@@ -56,7 +63,15 @@ impl CoverRef {
             art: (!t.missing).then(|| crate::music::art(t)),
             colors: pair(&t.color1, &t.color2),
             icon: ic::MUSIC_NOTE,
+            round: false,
         }
+    }
+
+    /// Foto escolhida ou, sem ela, a capa de uma música do artista.
+    pub fn artist(image: Option<&String>, first: Option<&Track>) -> Self {
+        let colors = first.map(|t| pair(&t.color1, &t.color2)).unwrap_or_else(|| pair("", ""));
+        let art = image.map(|i| Art::Image(i.clone())).or_else(|| first.filter(|t| !t.missing).map(crate::music::art));
+        CoverRef { art, colors, icon: ic::MICROPHONE_STAGE, round: true }
     }
 
     /// Capa escolhida pelo usuário ou, sem ela, a da primeira música.
@@ -66,12 +81,12 @@ impl CoverRef {
         } else {
             first.map(crate::music::art)
         };
-        CoverRef { art, colors: pair(&p.color1, &p.color2), icon: ic::PLAYLIST }
+        CoverRef { art, colors: pair(&p.color1, &p.color2), icon: ic::PLAYLIST, round: false }
     }
 
     pub fn liked() -> Self {
         let a = theme::accent();
-        CoverRef { art: None, colors: (a, palettes::mix(a, Color32::BLACK, 0.45)), icon: ic::HEART }
+        CoverRef { art: None, colors: (a, palettes::mix(a, Color32::BLACK, 0.45)), icon: ic::HEART, round: false }
     }
 }
 
@@ -111,6 +126,7 @@ pub fn paint_cover(ui: &Ui, covers: &mut Covers, rect: Rect, rounding: u8, c: &C
     if !ui.is_rect_visible(rect) {
         return;
     }
+    let rounding = if c.round { (rect.height() / 2.0).min(255.0) as u8 } else { rounding };
     if let Some(cover) = c.art.as_ref().and_then(|a| covers.get(a)) {
         return paint_texture(ui.painter(), rect, rounding, cover.tex.id(), Color32::WHITE);
     }

@@ -294,6 +294,20 @@ impl Library {
         self.set_rule(name, "hidden", name);
     }
 
+    /// O valor guardado de uma correção, para desfazer a troca dela.
+    pub fn artist_rule(&self, name: &str, kind: &str) -> Option<String> {
+        let sql = "SELECT value FROM artist_rules WHERE name_key = ?1 AND kind = ?2";
+        self.conn.query_row(sql, [&key(name), kind], |r| r.get(0)).ok()
+    }
+
+    /// Volta uma correção ao que era antes (`None` = não havia).
+    pub fn restore_artist_rule(&self, name: &str, kind: &str, before: Option<&str>) {
+        match before {
+            Some(v) => self.set_rule(name, kind, v),
+            None => self.drop_artist_rule(&key(name), kind),
+        }
+    }
+
     /// Desfaz uma correção. `rule_key` é a chave de `Rules`.
     pub fn drop_artist_rule(&self, rule_key: &str, kind: &str) {
         self.conn.execute("DELETE FROM artist_rules WHERE name_key = ?1 AND kind = ?2", [rule_key, kind]).ok();
