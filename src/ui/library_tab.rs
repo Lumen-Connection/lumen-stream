@@ -55,6 +55,12 @@ pub struct LibraryUi {
     pub open_rule: Option<i64>,
     pub rule_edit: Option<crate::music::rules::RulePlaylist>,
     pub artist: crate::ui::artist_page::ArtistUi,
+    pub care: crate::ui::care_ui::CareUi,
+    pub lyrics: crate::ui::lyrics_ui::LyricsUi,
+    pub discover: crate::ui::discover_ui::DiscoverUi,
+    pub sheet: Option<crate::ui::song_sheet::Sheet>,
+    /// Pasta de playlists sendo criada (0) ou renomeada, e a playlist que vai para ela.
+    pub folder_name: Option<(i64, String, Option<i64>)>,
     m3u: std::sync::Arc<std::sync::Mutex<Option<Result<(i64, usize, usize), String>>>>,
     drag: Option<(usize, usize)>,
 }
@@ -72,6 +78,9 @@ enum Act {
     EditMany(Vec<i64>),
     Clean(Vec<i64>),
     Radio(i64),
+    Path(i64),
+    Sheet(i64),
+    Ask(crate::ui::care_ui::Ask, Vec<i64>),
     Fix(Fix),
     Reveal(String),
     Artist(String),
@@ -90,6 +99,9 @@ pub fn render_songs(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
     let p = pt(app);
     if app.lib.group.is_some() {
         return render_group(app, ctx, ui);
+    }
+    if app.lib.care.open {
+        return crate::ui::care_ui::render_page(app, ui);
     }
     theme::page_header(ui, tr(p, "Músicas", "Songs"), "");
     let total: i64 = app.music.tracks.iter().map(|t| t.duration_ms).sum();
@@ -166,6 +178,10 @@ pub fn render_playlists(app: &mut App, _ctx: &egui::Context, ui: &mut Ui) {
         if ui.add(theme::ghost_button(&file)).clicked() {
             import_m3u(app, ui.ctx());
         }
+        let folder = format!("{}  {}", ic::FOLDER_PLUS, tr(p, "Nova pasta", "New folder"));
+        if ui.add(theme::ghost_button(&folder)).clicked() {
+            app.lib.folder_name = Some((0, String::new(), None));
+        }
     });
     ui.add_space(14.0);
     if !app.music.tracks.is_empty() {
@@ -173,10 +189,13 @@ pub fn render_playlists(app: &mut App, _ctx: &egui::Context, ui: &mut Ui) {
         ui.add_space(4.0);
         smart_cards(app, ui);
         crate::ui::rules_ui::cards(app, ui);
+        ui.add_space(6.0);
+        crate::ui::discover_ui::mood_row(app, ui);
         ui.add_space(18.0);
         ui.label(theme::title(tr(p, "Suas playlists", "Your playlists"), 18.0));
         ui.add_space(4.0);
     }
+    folders(app, ui);
     if app.music.playlists.is_empty() {
         return widgets::empty_state(
             ui,
@@ -185,14 +204,78 @@ pub fn render_playlists(app: &mut App, _ctx: &egui::Context, ui: &mut Ui) {
             tr(p, "Crie uma ou cole o link de uma que você já tem.", "Create one or paste a link to one you already have."),
         );
     }
-    let cards: Vec<_> = app.music.playlists.iter().map(|x| x.id).collect();
+    let known = |f: i64| app.music.folders.iter().any(|x| x.id == f);
+    let cards: Vec<_> = app.music.playlists.iter().filter(|x| !known(x.folder)).map(|x| x.id).collect();
     playlist_cards(app, ui, &cards, usize::MAX);
+}
+
+/// Cada pasta com as playlists dela; clicar no nome fecha ou abre.
+fn folders(app: &mut App, ui: &mut Ui) {
+    let p = pt(app);
+    for f in app.music.folders.clone() {
+        let cards: Vec<_> = app.music.playlists.iter().filter(|x| x.folder == f.id).map(|x| x.id).collect();
+        ui.horizontal(|ui| {
+            let caret = if f.closed { ic::CARET_RIGHT } else { ic::CARET_DOWN };
+            let label = format!("{caret}  {}  {}", ic::FOLDER, f.name);
+            let text = RichText::new(label).font(theme::bold_id(15.0)).color(theme::text());
+            let w = (ui.available_width() - 90.0).max(80.0);
+            let name = ui.scope(|ui| {
+                ui.set_max_width(w);
+                ui.add(egui::Button::new(text).frame(false).truncate())
+            });
+            if name.inner.clicked() {
+                app.music.lib.close_folder(f.id, !f.closed);
+            }
+            ui.label(RichText::new(cards.len().to_string()).color(theme::text_muted()));
+            let more = theme::icon_button(ui, ic::DOTS_THREE, 18.0, false, tr(p, "Pasta", "Folder"));
+            egui::Popup::menu(&more).show(|ui| {
+                ui.set_min_width(190.0);
+                if menu_item(ui, ic::PENCIL_SIMPLE, tr(p, "Renomear", "Rename")) {
+                    app.lib.folder_name = Some((f.id, f.name.clone(), None));
+                }
+                // As playlists voltam para fora: nada se perde, não precisa perguntar.
+                if menu_item(ui, ic::FOLDER_MINUS, tr(p, "Desfazer a pasta", "Ungroup")) {
+                    app.music.lib.delete_folder(f.id);
+                }
+            });
+        });
+        if !f.closed {
+            if cards.is_empty() {
+                let hint = tr(p, "Vazia. Clique com o botão direito numa playlist para movê-la para cá.", "Empty. Right-click a playlist to move it here.");
+                ui.add(egui::Label::new(RichText::new(hint).color(theme::text_muted())).wrap());
+            }
+            playlist_cards(app, ui, &cards, usize::MAX);
+        }
+        ui.add_space(8.0);
+    }
+}
+
+fn folder_dialog(app: &mut App, ctx: &egui::Context) {
+    let Some((id, mut name, playlist)) = app.lib.folder_name.take() else { return };
+    let p = pt(app);
+    let (title, ok) = match id {
+        0 => (tr(p, "Nova pasta", "New folder"), tr(p, "Criar", "Create")),
+        _ => (tr(p, "Renomear pasta", "Rename folder"), tr(p, "Salvar", "Save")),
+    };
+    match name_dialog(ctx, title, ok, &mut name, p) {
+        Some(true) if name.trim().is_empty() => {}
+        Some(true) if id > 0 => app.music.lib.rename_folder(id, name.trim()),
+        Some(true) => {
+            let new = app.music.lib.create_folder(name.trim());
+            if let Some(pl) = playlist {
+                app.music.lib.move_to_folder(pl, new);
+            }
+        }
+        Some(false) => {}
+        None => app.lib.folder_name = Some((id, name, playlist)),
+    }
 }
 
 // ------------------------------------------------------ playlists inteligentes
 
 pub fn smart_name(smart: Smart, p: bool) -> &'static str {
     match smart {
+        Smart::Week => tr(p, "Sua semana", "Your week"),
         Smart::MostPlayed => tr(p, "Mais tocadas", "Most played"),
         Smart::Recent => tr(p, "Adicionadas há pouco", "Recently added"),
         Smart::Forgotten => tr(p, "Curtidas esquecidas", "Forgotten likes"),
@@ -202,6 +285,7 @@ pub fn smart_name(smart: Smart, p: bool) -> &'static str {
 
 fn smart_hint(smart: Smart, p: bool) -> &'static str {
     match smart {
+        Smart::Week => tr(p, "Uma mistura do que você ouve, do que esqueceu e do que nunca tocou. Muda toda segunda.", "A mix of what you play, what you forgot and what you never heard. Changes every Monday."),
         Smart::MostPlayed => tr(p, "As que você mais ouviu aparecem aqui.", "The songs you play most show up here."),
         Smart::Recent => tr(p, "O que entrar na biblioteca aparece aqui.", "Whatever joins the library shows up here."),
         Smart::Forgotten => tr(
@@ -215,6 +299,7 @@ fn smart_hint(smart: Smart, p: bool) -> &'static str {
 
 pub fn smart_cover(smart: Smart) -> CoverRef {
     let (icon, turn) = match smart {
+        Smart::Week => (ic::CALENDAR_STAR, 0.72),
         Smart::MostPlayed => (ic::FIRE, 0.0),
         Smart::Recent => (ic::SPARKLE, 0.18),
         Smart::Forgotten => (ic::CLOCK_COUNTER_CLOCKWISE, 0.36),
@@ -226,15 +311,15 @@ pub fn smart_cover(smart: Smart) -> CoverRef {
 }
 
 fn smart_ids(app: &App, smart: Smart) -> Vec<i64> {
-    smart.ids(&app.music.tracks, crate::music::library::now_ms())
+    app.music.smart_ids(smart)
 }
 
-/// As quatro automáticas; também na página inicial.
+/// As automáticas; também na página inicial.
 pub fn smart_cards(app: &mut App, ui: &mut Ui) {
     let p = pt(app);
     let mut left: &[Smart] = &Smart::ALL;
     while !left.is_empty() {
-        widgets::card_row(ui, 172.0, |ui, cols, w| {
+        widgets::card_row(ui, 150.0, |ui, cols, w| {
             let (now, rest) = left.split_at(cols.min(left.len()));
             left = rest;
             for smart in now {
@@ -270,7 +355,8 @@ fn render_smart(app: &mut App, ui: &mut Ui, smart: Smart) {
     }
     let name = smart_name(smart, p);
     let ids = smart_ids(app, smart);
-    hero(app, ui, &smart_cover(smart), tr(p, "Automática", "Automatic"), name, &ids, None);
+    let extra = (smart == Smart::Week).then(|| tr(p, "muda toda segunda", "changes every Monday").to_string());
+    hero(app, ui, &smart_cover(smart), tr(p, "Automática", "Automatic"), name, &ids, extra);
     ui.add_space(14.0);
     if ids.is_empty() {
         return widgets::empty_state(ui, smart_cover(smart).icon, tr(p, "Nada por aqui", "Nothing here"), smart_hint(smart, p));
@@ -332,6 +418,26 @@ pub fn playlist_menu(app: &mut App, ui: &mut Ui, id: i64, name: &str) {
     };
     if menu_item(ui, icon, label) {
         app.music.lib.pin_playlist(id, !pinned);
+    }
+    let label = format!("{}   {}", ic::FOLDER, tr(p, "Mover para a pasta", "Move to folder"));
+    ui.menu_button(RichText::new(label).size(14.0), |ui| {
+        ui.set_min_width(180.0);
+        let now = app.music.playlist(id).map_or(0, |x| x.folder);
+        let list = app.music.folders.clone();
+        for f in list.iter().filter(|f| f.id != now) {
+            if menu_item(ui, ic::FOLDER, &f.name) {
+                app.music.lib.move_to_folder(id, f.id);
+            }
+        }
+        if list.iter().any(|f| f.id == now) && menu_item(ui, ic::FOLDER_MINUS, tr(p, "Tirar da pasta", "Take out of folder")) {
+            app.music.lib.move_to_folder(id, 0);
+        }
+        if menu_item(ui, ic::FOLDER_PLUS, tr(p, "Nova pasta…", "New folder…")) {
+            app.lib.folder_name = Some((0, String::new(), Some(id)));
+        }
+    });
+    if app.music.playlist_ids(id).len() > 2 && menu_item(ui, ic::METRONOME, tr(p, "Ordenar por ritmo e tom", "Sort by tempo and key")) {
+        sort_by_sound(app, id);
     }
     let link = app.music.links.get(&id).cloned();
     let label = if link.is_some() {
@@ -407,6 +513,23 @@ fn render_playlist(app: &mut App, ui: &mut Ui, id: i64) {
     ui.add_space(8.0);
     let ids = filter_ids(app, ids);
     track_list(app, ui, &ids, &pl.name, Some(id));
+}
+
+fn sort_by_sound(app: &mut App, id: i64) {
+    let p = pt(app);
+    let old = app.music.playlist_ids(id).to_vec();
+    let blind = old.iter().filter(|i| app.music.track(**i).is_some_and(|t| crate::music::mix::bpm_of(t, app.music.facts.get(i)) <= 0.0)).count();
+    if blind == old.len() {
+        let text = tr(p, "O som destas músicas ainda não foi medido. Meça em Pendências da biblioteca.", "These songs' sound hasn't been measured yet. Do it in Library to-dos.");
+        return app.toast(text, false);
+    }
+    let new = crate::music::mix::order(&old, |i| app.music.track(i).cloned(), &app.music.facts);
+    app.music.lib.reorder_playlist(id, &new);
+    let mut text = tr(p, "Playlist ordenada por ritmo e tom", "Playlist sorted by tempo and key").to_string();
+    if blind > 0 {
+        text += &if p { format!(" ({blind} sem medida ficaram no fim)") } else { format!(" ({blind} not measured went last)") };
+    }
+    app.toast_with(text, crate::app::Undo::Order(id, old));
 }
 
 /// Vê o que há de novo no link da playlist, ou pergunta qual é ele.
@@ -748,6 +871,9 @@ fn toolbar(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
         let tools = theme::icon_button(ui, ic::WRENCH, 18.0, false, tr(p, "Arrumar a biblioteca", "Tidy up the library"));
         egui::Popup::menu(&tools).show(|ui| {
             ui.set_min_width(250.0);
+            if menu_item(ui, ic::CHECK_SQUARE, tr(p, "Pendências da biblioteca", "Library to-dos")) {
+                crate::ui::care_ui::open(app);
+            }
             if menu_item(ui, ic::BROOM, tr(p, "Limpar títulos…", "Clean up titles…")) {
                 crate::ui::batch::open_clean(app, None);
             }
@@ -1203,6 +1329,9 @@ fn track_menu(app: &App, ui: &mut Ui, t: &Track, ids: Vec<i64>, playlist: Option
         if menu_item(ui, ic::RADIO, tr(p, "Rádio desta música", "Song radio")) {
             act = Some(Act::Radio(t.id));
         }
+        if menu_item(ui, ic::PATH, tr(p, "Caminho até outra música…", "Path to another song…")) {
+            act = Some(Act::Path(t.id));
+        }
         ui.separator();
         let names = app.music.artists.of(t.id);
         let go = tr(p, "Ir para o artista", "Go to artist");
@@ -1221,6 +1350,9 @@ fn track_menu(app: &App, ui: &mut Ui, t: &Track, ids: Vec<i64>, playlist: Option
         }
         if !t.album.is_empty() && menu_item(ui, ic::VINYL_RECORD, tr(p, "Ir para o álbum", "Go to album")) {
             act = Some(Act::Album(t.id));
+        }
+        if menu_item(ui, ic::IDENTIFICATION_CARD, tr(p, "Ficha da música…", "Song details…")) {
+            act = Some(Act::Sheet(t.id));
         }
         if !t.missing {
             if menu_item(ui, ic::PENCIL_SIMPLE, tr(p, "Editar música e capa…", "Edit song and cover…")) {
@@ -1246,6 +1378,22 @@ fn track_menu(app: &App, ui: &mut Ui, t: &Track, ids: Vec<i64>, playlist: Option
         if menu_item(ui, ic::BROOM, tr(p, "Limpar títulos…", "Clean up titles…")) {
             act = Some(Act::Clean(ids.clone()));
         }
+    }
+    if !t.missing {
+        use crate::ui::care_ui::Ask;
+        let label = format!("{}   {}", ic::GLOBE, tr(p, "Buscar na internet", "Look up online"));
+        ui.menu_button(RichText::new(label).size(14.0), |ui| {
+            ui.set_min_width(210.0);
+            for (what, icon, label) in [
+                (Ask::Info, ic::VINYL_RECORD, tr(p, "Álbum, ano e créditos…", "Album, year and credits…")),
+                (Ask::Lyrics, ic::TEXT_ALIGN_LEFT, tr(p, "Letra…", "Lyrics…")),
+                (Ask::BySound, ic::WAVEFORM, tr(p, "Reconhecer pelo som…", "Recognize by sound…")),
+            ] {
+                if menu_item(ui, icon, label) {
+                    act = Some(Act::Ask(what, ids.clone()));
+                }
+            }
+        });
     }
     ui.separator();
     if let Some(pid) = playlist {
@@ -1310,6 +1458,10 @@ fn apply(app: &mut App, act: Act, ids: &[i64], name: &str) {
         Act::EditMany(ids) => crate::ui::batch::open_edit(app, ids),
         Act::Clean(ids) => crate::ui::batch::open_clean(app, Some(ids)),
         Act::Radio(id) => start_radio(app, id),
+        Act::Path(id) => crate::ui::discover_ui::open_path(app, id),
+        Act::Sheet(id) => crate::ui::song_sheet::open(app, id),
+        // Só a janela sabe do contexto; o diálogo o pega no próximo quadro.
+        Act::Ask(what, ids) => app.lib.care.ask = Some((what, ids)),
         Act::Fix(f) => crate::ui::artist_page::fix(app, f),
         Act::Artist(a) => open_group(app, View::Artists, a),
         Act::Album(id) => {
@@ -1371,6 +1523,11 @@ pub fn render_dialogs(app: &mut App, ctx: &egui::Context) {
     crate::ui::artist_page::render_dialogs(app, ctx);
     crate::ui::rules_ui::render_editor(app, ctx);
     crate::ui::repair_ui::render(app, ctx);
+    folder_dialog(app, ctx);
+    crate::ui::song_sheet::render(app, ctx);
+    crate::ui::discover_ui::render_dialogs(app, ctx);
+    crate::ui::lyrics_ui::render_dialogs(app, ctx);
+    crate::ui::care_ui::render_dialogs(app, ctx);
 }
 
 pub fn dialog<R>(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {

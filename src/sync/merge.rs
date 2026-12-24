@@ -16,8 +16,9 @@ pub fn snapshot(lib: &Library, server_id: &str) -> rusqlite::Result<Value> {
     let conn = &lib.conn;
     let playlists: Vec<Value> = conn
         .prepare(
-            "SELECT id, name, cover_color1, cover_color2, cover_image, sort_mode, created_at \
-             FROM playlists WHERE id <> 0 ORDER BY id",
+            "SELECT p.id, p.name, p.cover_color1, p.cover_color2, p.cover_image, p.sort_mode, p.created_at, \
+             COALESCE(f.name, '') FROM playlists p LEFT JOIN playlist_folders f ON f.id = p.folder_id \
+             WHERE p.id <> 0 ORDER BY p.id",
         )?
         .query_map([], |r| {
             Ok(json!({
@@ -28,6 +29,7 @@ pub fn snapshot(lib: &Library, server_id: &str) -> rusqlite::Result<Value> {
                 "hasCoverImage": !r.get::<_, String>(4)?.is_empty(),
                 "sortMode": r.get::<_, String>(5)?,
                 "createdAt": r.get::<_, i64>(6)?,
+                "folder": r.get::<_, String>(7)?,
             }))
         })?
         .collect::<Result<_, _>>()?;
@@ -109,6 +111,93 @@ pub fn snapshot(lib: &Library, server_id: &str) -> rusqlite::Result<Value> {
     Ok(root)
 }
 
+/// Escutas mais antigas que isto não ajudam o celular a sugerir nada.
+const MAX_PLAYS: i64 = 20_000;
+
+/// O que se sabe das músicas além do que a primeira versão do protocolo levava: som,
+/// arquivo, letra, créditos e, se a pessoa deixou, o histórico. À parte porque pesa e
+/// muda pouco: com o mesmo `rev`, responde só que nada mudou.
+pub fn extras(lib: &Library, device: &str, history: bool, rev: &str) -> rusqlite::Result<Value> {
+    let conn = &lib.conn;
+    let facts: Vec<Value> = conn
+        .prepare(
+            "SELECT t.id, t.album, t.album_artist, t.genre, t.year, t.bpm, t.track_no, t.disc_no, \
+             COALESCE(f.bpm, 0), COALESCE(f.song_key, ''), COALESCE(f.energy, 0), COALESCE(f.start_ms, 0), \
+             COALESCE(f.end_ms, 0), COALESCE(f.cutoff_hz, 0), COALESCE(f.sound_stamp, '') = 'ok', \
+             COALESCE(f.codec, ''), COALESCE(f.kbps, 0), COALESCE(f.sample_rate, 0), COALESCE(f.bits, 0) \
+             FROM tracks t LEFT JOIN track_facts f ON f.track_id = t.id ORDER BY t.id",
+        )?
+        .query_map([], |r| {
+            let bpm = match r.get::<_, i64>(5)? {
+                0 => r.get::<_, f64>(8)?.round() as i64,
+                own => own,
+            };
+            Ok(json!({
+                "trackId": r.get::<_, i64>(0)?,
+                "album": r.get::<_, String>(1)?,
+                "albumArtist": r.get::<_, String>(2)?,
+                "genre": r.get::<_, String>(3)?,
+                "year": r.get::<_, i64>(4)?,
+                "bpm": bpm,
+                "trackNo": r.get::<_, i64>(6)?,
+                "discNo": r.get::<_, i64>(7)?,
+                "key": r.get::<_, String>(9)?,
+                "energy": r.get::<_, i64>(10)?,
+                "startMs": r.get::<_, i64>(11)?,
+                "endMs": r.get::<_, i64>(12)?,
+                "cutoffHz": r.get::<_, i64>(13)?,
+                "measured": r.get::<_, bool>(14)?,
+                "codec": r.get::<_, String>(15)?,
+                "kbps": r.get::<_, i64>(16)?,
+                "sampleRate": r.get::<_, i64>(17)?,
+                "bits": r.get::<_, i64>(18)?,
+            }))
+        })?
+        .collect::<Result<_, _>>()?;
+    let lyrics: Vec<Value> = conn
+        .prepare("SELECT track_id, body, translation FROM lyrics WHERE body <> '' ORDER BY track_id")?
+        .query_map([], |r| {
+            Ok(json!({ "trackId": r.get::<_, i64>(0)?, "body": r.get::<_, String>(1)?, "translation": r.get::<_, String>(2)? }))
+        })?
+        .collect::<Result<_, _>>()?;
+    let credits: Vec<Value> = conn
+        .prepare("SELECT track_id, body FROM credits ORDER BY track_id")?
+        .query_map([], |r| {
+            let list: Value = serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or(json!([]));
+            Ok(json!({ "trackId": r.get::<_, i64>(0)?, "list": list }))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut root = json!({ "facts": facts, "lyrics": lyrics, "credits": credits });
+    if history {
+        // As do próprio celular ele já tem.
+        let plays: Vec<Value> = conn
+            .prepare(
+                "SELECT id, track_id, title, artist, album, played_at, listened_ms, plays FROM plays \
+                 WHERE device <> ?1 ORDER BY played_at DESC, id DESC LIMIT ?2",
+            )?
+            .query_map(params![device, MAX_PLAYS], |r| {
+                Ok(json!({
+                    "id": r.get::<_, i64>(0)?,
+                    "trackId": r.get::<_, i64>(1)?,
+                    "title": r.get::<_, String>(2)?,
+                    "artist": r.get::<_, String>(3)?,
+                    "album": r.get::<_, String>(4)?,
+                    "at": r.get::<_, i64>(5)?,
+                    "ms": r.get::<_, i64>(6)?,
+                    "plays": r.get::<_, i64>(7)?,
+                }))
+            })?
+            .collect::<Result<_, _>>()?;
+        root["plays"] = json!(plays);
+    }
+    let now = super::hash_token(&root.to_string());
+    if now == rev {
+        return Ok(json!({ "rev": now, "unchanged": true }));
+    }
+    root["rev"] = json!(now);
+    Ok(root)
+}
+
 pub fn mtime(m: &std::fs::Metadata) -> u64 {
     m.modified()
         .ok()
@@ -157,9 +246,9 @@ pub fn apply_push(lib: &Library, device: &str, push: &Value) -> rusqlite::Result
             at => at,
         };
         tx.execute(
-            "INSERT INTO plays (track_id, title, artist, album, played_at, listened_ms, plays) \
-             SELECT id, title, artist, album, ?2, duration_ms * ?3, ?3 FROM tracks WHERE id = ?1",
-            params![track, at, delta],
+            "INSERT INTO plays (track_id, title, artist, album, played_at, listened_ms, plays, device) \
+             SELECT id, title, artist, album, ?2, duration_ms * ?3, ?3, ?4 FROM tracks WHERE id = ?1",
+            params![track, at, delta, device],
         )?;
     }
 
@@ -355,6 +444,27 @@ mod tests {
         assert_eq!(lib.playlist_tracks(theirs), ids, "outro aparelho não mexe");
         apply_push(&lib, "d", &wipe).unwrap();
         assert_eq!((lib.playlist_tracks(mine).len(), lib.playlist_tracks(theirs).len()), (1, 0));
+    }
+
+    #[test]
+    fn extras_carry_what_is_known_and_history_only_when_allowed() {
+        use crate::music::analysis::Sound;
+        let (lib, ids) = lib_with(1);
+        lib.set_sound(ids[0], Some(&Sound { bpm: 119.6, key: "8A".into(), energy: 70, start_ms: 10, end_ms: 900, cutoff_hz: 20_000 }));
+        lib.keep_net_lyrics(ids[0], Some("[00:01.00]verso"));
+        lib.add_play(ids[0], 5, 1000, 1);
+        apply_push(&lib, "cel", &json!({"playCounts":[{"trackId":ids[0],"delta":1,"lastPlayedAt":9}]})).unwrap();
+        let x = extras(&lib, "cel", true, "").unwrap();
+        let f = &x["facts"][0];
+        assert_eq!((f["bpm"].as_i64(), f["key"].as_str(), f["measured"].as_bool()), (Some(120), Some("8A"), Some(true)));
+        assert_eq!(x["lyrics"][0]["body"], "[00:01.00]verso");
+        let at = |v: &Value| v["plays"].as_array().unwrap().iter().map(|p| p["at"].as_i64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(at(&x), [5], "as do próprio celular ficam de fora");
+        assert_eq!(at(&extras(&lib, "outro", true, "").unwrap()), [9, 5]);
+        assert!(!x.to_string().contains("/m/0"));
+        let again = extras(&lib, "cel", true, x["rev"].as_str().unwrap()).unwrap();
+        assert_eq!((again["unchanged"].as_bool(), again["facts"].is_null()), (Some(true), true));
+        assert!(extras(&lib, "cel", false, "").unwrap()["plays"].is_null());
     }
 
     #[test]

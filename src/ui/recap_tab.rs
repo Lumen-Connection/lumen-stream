@@ -4,11 +4,11 @@
 //! O fio entre a tela e o cartão é o ritmo do período: uma barra por dia (ou por
 //! mês), como um equalizador de quando se ouviu.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, TimeZone};
-use egui::{Align, Align2, Color32, ColorImage, CornerRadius, FontId, Layout, Painter, Rect, RichText, Sense, Ui, pos2, vec2};
+use egui::{Align, Align2, Color32, CornerRadius, FontId, Layout, Painter, Rect, RichText, Sense, Ui, pos2, vec2};
 use egui_phosphor::regular as ic;
 
 use crate::app::{App, Tab};
@@ -16,6 +16,7 @@ use crate::music::covers::Covers;
 use crate::music::history::{Period, Recap, rhythm, summarize};
 use crate::music::library::now_ms;
 use crate::ui::i18n::Lang;
+use crate::ui::shot::{self, Shot, Took};
 use crate::ui::widgets::{self, CoverRef, tr};
 use crate::ui::{palettes, theme};
 
@@ -28,15 +29,13 @@ const SIDE_BY_SIDE: f32 = 820.0;
 const SIDE_ROWS: usize = 5;
 /// De quanto em quanto tempo o histórico é relido com a tela aberta.
 const REFRESH: Duration = Duration::from_secs(2);
-/// Tempo para as capas do cartão chegarem antes da foto.
-const SETTLE: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub struct RecapUi {
     /// `None` acompanha o mês de agora.
     pub period: Option<Period>,
     cache: Option<(Period, Instant, Arc<Data>)>,
-    export: Option<Export>,
+    export: Option<(Style, Shot)>,
 }
 
 /// O que a tela mostra de um período.
@@ -45,12 +44,11 @@ struct Data {
     rhythm: Vec<i64>,
 }
 
-/// Exportação em andamento: o cartão fica na frente de tudo até a foto chegar.
-struct Export {
-    since: Instant,
-    frames: u8,
-    asked: bool,
-    shot: Arc<Mutex<Option<ColorImage>>>,
+/// O que vira imagem.
+#[derive(Clone, Copy, PartialEq)]
+enum Style {
+    Card,
+    Festival,
 }
 
 #[cfg(test)]
@@ -193,6 +191,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
             not_counted(app, ui, p);
         }
     }
+    crate::ui::discover_ui::time_machine(app, ui, |m| period_name(m, p));
     export(app, ctx, &data, period, p);
 }
 
@@ -225,15 +224,24 @@ fn toolbar(app: &mut App, ui: &mut Ui, period: Period, now: Period, can_save: bo
 
         if can_save {
             let label = format!("{}  {}", ic::DOWNLOAD_SIMPLE, tr(p, "Salvar como PNG", "Save as PNG"));
-            let clicked = if ui.available_width() >= 180.0 {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.add(theme::accent_button(&label)).clicked())
-                    .inner
+            let poster = format!("{}  {}", ic::TICKET, tr(p, "Cartaz de festival", "Festival poster"));
+            let mut style = None;
+            let mut buttons = |ui: &mut Ui| {
+                if ui.add(theme::accent_button(&label)).clicked() {
+                    style = Some(Style::Card);
+                }
+                if ui.add(theme::ghost_button(&poster)).clicked() {
+                    style = Some(Style::Festival);
+                }
+            };
+            if ui.available_width() >= 370.0 {
+                ui.with_layout(Layout::right_to_left(Align::Center), &mut buttons);
             } else {
                 ui.end_row();
-                ui.add(theme::accent_button(&label)).clicked()
-            };
-            if clicked {
-                app.recap.export = Some(Export { since: Instant::now(), frames: 0, asked: false, shot: Default::default() });
+                buttons(ui);
+            }
+            if let Some(style) = style {
+                app.recap.export = Some((style, Shot::new()));
             }
         }
     });
@@ -669,91 +677,87 @@ fn paint_card(ui: &Ui, covers: &mut Covers, rect: Rect, data: &Data, art: &[Cove
     }
 }
 
-/// Enquanto exporta: mostra o cartão no maior tamanho que a janela permite, pede
-/// a foto da tela e, quando ela chega, recorta e grava.
-fn export(app: &mut App, ctx: &egui::Context, data: &Data, period: Period, p: bool) {
-    let Some(state) = app.recap.export.as_mut() else { return };
-    let shot = state.shot.lock().unwrap().take();
-    if let Some(image) = shot {
-        app.recap.export = None;
-        return save(app, &image, period, p);
+/// Cartaz de festival: o período é o festival, e os artistas são as atrações, na
+/// ordem e no tamanho do quanto tocaram.
+fn paint_festival(ui: &Ui, rect: Rect, data: &Data, period: Period, p: bool) {
+    let s = rect.width() / CARD_W;
+    let painter = ui.painter().with_clip_rect(rect);
+    let accent = theme::accent();
+    let sky = palettes::mix(theme::bg_card(), accent, 0.10);
+    let dusk = palettes::mix(theme::bg_card(), accent, 0.55);
+    let mut m = egui::Mesh::default();
+    for (at, c) in [(rect.left_top(), sky), (rect.right_top(), sky), (rect.right_bottom(), dusk), (rect.left_bottom(), dusk)] {
+        m.colored_vertex(at, c);
     }
-    let gave_up = state.since.elapsed() > Duration::from_secs(5);
-    if gave_up || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        app.recap.export = None;
-        if gave_up {
-            app.toast(tr(p, "Não foi possível gerar a imagem.", "Couldn't create the image."), true);
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    painter.add(m);
+    let at = |x: f32, y: f32| rect.min + vec2(x, y) * s;
+    // O sol atrás do nome, e o palco: o ritmo do período como equalizador no chão.
+    painter.circle_filled(at(CARD_W / 2.0, 150.0), 112.0 * s, palettes::mix(sky, accent, 0.30));
+    paint_rhythm(&painter, Rect::from_min_max(at(0.0, 548.0), at(CARD_W, CARD_H)), &data.rhythm, period, dusk);
+
+    let (fg, soft) = (theme::text(), theme::text_muted());
+    let center = |y: f32, text: &str, size: f32, color: Color32| -> f32 {
+        // Encolhe até caber; um nome enorme não vira reticências.
+        let mut size = size;
+        loop {
+            let g = painter.layout_no_wrap(text.to_string(), theme::bold_id(size * s), color);
+            if g.size().x <= (CARD_W - 48.0) * s || size <= 9.0 {
+                let h = g.size().y / s;
+                painter.galley(pos2(rect.center().x - g.size().x / 2.0, at(0.0, y).y), g, color);
+                return h;
+            }
+            size -= 1.0;
         }
-        return;
-    }
-    // Uns quadros para as fontes e as capas do cartão chegarem, depois a foto.
-    state.frames = state.frames.saturating_add(1);
-    let ask = !state.asked && state.frames >= 2 && state.since.elapsed() >= SETTLE;
-    state.asked |= ask;
-    let out = state.shot.clone();
+    };
+    let r = &data.recap;
+    center(40.0, &format!("{} {}", brand!(), tr(p, "apresenta", "presents")), 13.0, soft);
+    center(62.0, "FESTIVAL", 20.0, theme::accent_text());
+    let name = period_name(period, p).to_uppercase();
+    center(88.0, &name, 54.0, fg);
+    let [(songs, songs_word), (artists, artists_word)] = [counts(r, p)[1], counts(r, p)[2]];
+    center(158.0, &format!("{} · {songs} {songs_word} · {artists} {artists_word}", listened(r.ms)), 14.0, soft);
 
-    let art: Vec<CoverRef> = data.recap.tracks.iter().take(5).map(|t| cover_of(app, t.track)).collect();
-    let screen = ctx.content_rect();
-    let scale = ((screen.width() - 32.0) / CARD_W).min((screen.height() - 32.0) / CARD_H);
-    // Alinhado aos pixels da tela: o recorte não pega uma fresta do fundo.
-    let ppp = ctx.pixels_per_point();
-    let snap = |p: egui::Pos2| pos2((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
-    let free = Rect::from_center_size(screen.center(), vec2(CARD_W, CARD_H) * scale);
-    let card = Rect::from_min_max(snap(free.min), snap(free.max));
-    egui::Area::new(egui::Id::unique("retrospectiva-export"))
-        .order(egui::Order::Tooltip)
-        .fixed_pos(screen.min)
-        // Sem esmaecer: a foto sairia com a tela de baixo aparecendo por trás.
-        .fade_in(false)
-        .show(ctx, |ui| {
-            // Engole os cliques e cobre a tela: nada por cima do cartão.
-            ui.allocate_rect(screen, Sense::click_and_drag());
-            ui.painter().rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(235));
-            paint_card(ui, &mut app.music.covers, card, data, &art, period, p);
-        });
-
-    if ask {
-        let wake = ctx.clone();
-        ctx.request_screenshot(move |full: Arc<ColorImage>| {
-            // A folga cobre o erro de conta: o recorte trunca para baixo.
-            *out.lock().unwrap() = Some(full.region(&card.translate(vec2(0.01, 0.01)), Some(ppp)));
-            wake.request_repaint();
-        });
+    let names: Vec<String> = r.artists.iter().map(|a| a.name.to_uppercase()).collect();
+    let mut y = 214.0;
+    let rows: [(usize, f32); 4] = [(1, 50.0), (2, 28.0), (3, 20.0), (4, 15.0)];
+    let mut left = names.as_slice();
+    for (i, (n, size)) in rows.into_iter().enumerate() {
+        if left.is_empty() {
+            break;
+        }
+        let (now, rest) = left.split_at(n.min(left.len()));
+        left = rest;
+        y += center(y, &now.join("  •  "), size, if i == 0 { theme::accent_text() } else { fg }) + 8.0;
     }
-    ctx.request_repaint_after(Duration::from_millis(50));
+    if let Some(hit) = r.tracks.first() {
+        center(y.max(440.0) + 14.0, tr(p, "O hino da plateia", "The crowd's anthem"), 13.0, soft);
+        center(y.max(440.0) + 32.0, &format!("“{}”", hit.name), 21.0, fg);
+    }
 }
 
-fn file_name(period: Period) -> String {
+/// Enquanto exporta: mostra o cartão e, quando a foto chega, grava.
+fn export(app: &mut App, ctx: &egui::Context, data: &Data, period: Period, p: bool) {
+    let Some((style, mut shot)) = app.recap.export.take() else { return };
+    let art: Vec<CoverRef> = data.recap.tracks.iter().take(5).map(|t| cover_of(app, t.track)).collect();
+    let took = shot.frame(ctx, vec2(CARD_W, CARD_H), |ui, card| match style {
+        Style::Card => paint_card(ui, &mut app.music.covers, card, data, &art, period, p),
+        Style::Festival => paint_festival(ui, card, data, period, p),
+    });
+    match took {
+        Took::Waiting => app.recap.export = Some((style, shot)),
+        took => shot::finish(app, took, &file_name(period, style), p),
+    }
+}
+
+fn file_name(period: Period, style: Style) -> String {
     let when = match period {
         Period::Year { year } => year.to_string(),
         Period::Month { year, month } => format!("{year}-{month:02}"),
     };
-    format!("volumen-retrospectiva-{when}.png")
-}
-
-fn write_png(image: &ColorImage, path: &std::path::Path) -> Result<(), String> {
-    // A janela é opaca: o canal alfa da captura não interessa.
-    let pixels: Vec<u8> = image.pixels().iter().flat_map(|c| [c.r(), c.g(), c.b(), 255]).collect();
-    image::RgbaImage::from_raw(image.width() as u32, image.height() as u32, pixels)
-        .ok_or_else(|| "imagem incompleta".to_string())?
-        .save_with_format(path, image::ImageFormat::Png)
-        .map_err(|e| e.to_string())
-}
-
-fn save(app: &mut App, image: &ColorImage, period: Period, p: bool) {
-    let picked = rfd::FileDialog::new()
-        .add_filter("PNG", &["png"])
-        .set_file_name(file_name(period))
-        .save_file();
-    let Some(mut path) = picked else { return };
-    path.set_extension("png");
-    match write_png(image, &path) {
-        Ok(()) => app.toast(tr(p, "Imagem salva.", "Image saved."), false),
-        Err(e) => {
-            crate::applog::error(&format!("retrospectiva: {e}"));
-            app.toast(tr(p, "Não foi possível salvar a imagem.", "Couldn't save the image."), true);
-        }
-    }
+    let what = if style == Style::Festival { "festival" } else { "retrospectiva" };
+    format!("volumen-{what}-{when}.png")
 }
 
 // ------------------------------------------------------------------ Início
@@ -806,6 +810,8 @@ pub fn home_banner(app: &mut App, ui: &mut Ui, p: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::shot::write_png;
+    use egui::ColorImage;
 
     #[test]
     fn durations_and_file_names() {
@@ -813,8 +819,8 @@ mod tests {
         assert_eq!(listened(500), "< 1 min");
         assert_eq!(listened(59 * 60_000), "59 min");
         assert_eq!(listened(725 * 60_000), "12 h 05 min");
-        assert_eq!(file_name(Period::Year { year: 2027 }), "volumen-retrospectiva-2027.png");
-        assert_eq!(file_name(Period::Month { year: 2027, month: 3 }), "volumen-retrospectiva-2027-03.png");
+        assert_eq!(file_name(Period::Year { year: 2027 }, Style::Card), "volumen-retrospectiva-2027.png");
+        assert_eq!(file_name(Period::Month { year: 2027, month: 3 }, Style::Card), "volumen-retrospectiva-2027-03.png");
     }
 
     #[test]

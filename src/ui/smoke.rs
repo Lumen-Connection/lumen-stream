@@ -723,7 +723,7 @@ fn smart_playlists_open_from_the_playlists_screen() {
     h.app.go(Tab::Playlists);
     h.frame(vec![]);
     let texts = h.frame(vec![]);
-    for name in ["Mais tocadas", "Adicionadas há pouco", "Curtidas esquecidas", "Nunca ouvidas"] {
+    for name in ["Sua semana", "Mais tocadas", "Adicionadas há pouco", "Curtidas esquecidas", "Nunca ouvidas"] {
         assert!(has(&texts, name), "falta “{name}”");
     }
     let card = h.find("Nunca ouvidas");
@@ -1152,4 +1152,236 @@ fn the_mini_player_shows_the_song_and_its_controls_work() {
     click(&mut h, egui_phosphor::regular::SKIP_FORWARD);
     assert_eq!(h.app.music.queue.current, Some(ids[1]));
     assert!(click(&mut h, egui_phosphor::regular::X), "o X fecha só o mini player");
+}
+
+/// Mede de mentira todas as músicas.
+fn measure_all(h: &mut Harness) {
+    use crate::music::analysis::Sound;
+    for (i, t) in h.app.music.tracks.clone().iter().enumerate() {
+        let i = i as i64;
+        let sound = Sound {
+            bpm: 80.0 + i as f32 * 3.0,
+            key: format!("{}A", 1 + i % 12),
+            energy: 20 + i * 2 % 80,
+            start_ms: 40,
+            end_ms: 199_000,
+            cutoff_hz: 20_000,
+        };
+        h.app.music.lib.set_sound(t.id, Some(&sound));
+    }
+    crate::music::library::bump();
+    h.frame(vec![]);
+}
+
+#[test]
+fn the_to_do_page_counts_what_is_missing_and_asks_before_going_online() {
+    use crate::ui::care_ui::{Ask, Gap, lacking};
+    let mut h = Harness::new();
+    h.app.config.online_lyrics = false;
+    h.app.config.online_info = false;
+    crate::ui::care_ui::open(&mut h.app);
+    for lang in [Lang::En, Lang::Pt] {
+        h.app.config.lang = lang;
+        for size in [vec2(700.0, 450.0), vec2(1280.0, 1100.0)] {
+            h.size = size;
+            h.overflows();
+        }
+    }
+    h.app.music.lib.conn.execute("DELETE FROM track_facts", []).unwrap();
+    crate::music::library::bump();
+    h.frame(vec![]);
+    let n = h.app.music.tracks.iter().filter(|t| !t.missing).count();
+    assert_eq!(lacking(&h.app, Gap::Sound).len(), n);
+    assert!(lacking(&h.app, Gap::Artist).len() < n);
+    let texts = h.frame(vec![]);
+    for s in ["Pendências da biblioteca", "Sem letra", "Buscar letras…", "Medir agora"] {
+        assert!(has(&texts, s), "falta “{s}”");
+    }
+    let at = h.find("Buscar letras…");
+    let texts = h.click(at, PointerButton::Primary);
+    assert!(has(&texts, "Vai para o LRCLIB: nome da música, artista e duração."), "diz antes o que envia");
+    let at = h.find_exact("Cancelar");
+    h.click(at, PointerButton::Primary);
+    assert!(!h.app.config.online_lyrics && h.app.music.jobs.lyrics.now().is_none(), "nada saiu");
+    // Sem a chave, o reconhecimento pelo som não começa.
+    let id = h.app.music.tracks[0].id;
+    h.app.config.acoustid_key.clear();
+    if crate::ui::care_ui::acoustid_key(&h.app).is_none() {
+        h.app.lib.care.ask = Some((Ask::BySound, vec![id]));
+        h.frame(vec![]);
+        assert!(has(&h.frame(vec![]), "Falta a chave do AcoustID"));
+        h.app.lib.care.ask = None;
+    }
+}
+
+#[test]
+fn what_was_found_online_is_checked_before_it_is_saved() {
+    use crate::music::facts::Credit;
+    use crate::music::jobs::Suggestion;
+    use crate::music::online::Found;
+    let mut h = Harness::new();
+    let dir = tempfile::tempdir().unwrap();
+    let (id, _) = h.wav(dir.path(), "Achada", "Alguém");
+    let track = h.app.music.track(id).unwrap().clone();
+    let found = Found {
+        mbid: "x".into(),
+        album: "Disco certo".into(),
+        year: 1999,
+        credits: vec![Credit { role: "producer".into(), name: "Produtora".into() }],
+        sure: true,
+        ..Default::default()
+    };
+    *h.app.music.jobs.suggestions.lock().unwrap() = vec![Suggestion { track, on: found.sure, found }];
+    h.app.lib.care.review = true;
+    h.size = vec2(700.0, 450.0);
+    h.overflows();
+    assert!(has(&h.frame(vec![]), "Álbum: Disco certo · Ano: 1999 · 1 crédito"));
+    let at = h.find("Gravar em 1");
+    h.click(at, PointerButton::Primary);
+    h.settle();
+    let t = h.app.music.track(id).unwrap();
+    assert_eq!((t.album.as_str(), t.year, t.title.as_str()), ("Disco certo", 1999, "Achada"));
+    let (batch, _) = h.app.music.lib.last_undo().unwrap();
+    super::song_sheet::open(&mut h.app, id);
+    h.frame(vec![]);
+    let texts = h.frame(vec![]);
+    assert!(has(&texts, "Produção") && has(&texts, "Produtora"));
+    h.overflows();
+    h.app.lib.sheet = None;
+    super::batch::undo(&mut h.app, batch);
+    h.settle();
+    assert_eq!(h.app.music.track(id).unwrap().album, "");
+    h.app.music.lib.remove_track(id);
+}
+
+#[test]
+fn moods_paths_and_sorting_use_the_measured_sound() {
+    use crate::music::mix::{Mood, MoodSet};
+    let mut h = Harness::new();
+    // Sem medida, explica e oferece medir.
+    h.app.music.lib.conn.execute("DELETE FROM track_facts", []).unwrap();
+    crate::music::library::bump();
+    h.frame(vec![]);
+    h.app.lib.discover.mood = Some(MoodSet::of(Mood::Calm));
+    h.frame(vec![]);
+    assert!(has(&h.frame(vec![]), "Medir a biblioteca"));
+    h.app.lib.discover.mood = None;
+    measure_all(&mut h);
+    h.app.lib.discover.mood = Some(MoodSet::of(Mood::Calm));
+    h.size = vec2(700.0, 450.0);
+    h.overflows();
+    let at = h.find(&format!("{}  Tocar", egui_phosphor::regular::PLAY));
+    h.click(at, PointerButton::Primary);
+    assert_eq!(h.app.music.queue.context_name, "Rádio calma");
+    assert!(h.app.music.queue.upcoming().len() > 20);
+
+    let (from, to) = (h.app.music.tracks[0].id, h.app.music.tracks[25].id);
+    let name = h.app.music.track(to).unwrap().title.clone();
+    super::discover_ui::open_path(&mut h.app, from);
+    h.overflows();
+    let at = h.find("Chegar em qual música?");
+    h.click(at, PointerButton::Primary);
+    h.frame(vec![Event::Text(name.clone())]);
+    h.frame(vec![]);
+    let line = crate::ui::widgets::track_line(h.app.music.track(to).unwrap());
+    let at = h.find_exact(&line);
+    h.click(at, PointerButton::Primary);
+    let at = h.find_exact("Salvar como playlist");
+    h.click(at, PointerButton::Primary);
+    let ids = h.app.lib.new_playlist.take().expect("pede o nome").1;
+    assert_eq!((ids.first(), ids.last(), ids.len()), (Some(&from), Some(&to), 10));
+    h.app.lib.discover.path = None;
+}
+
+#[test]
+fn playlists_live_in_folders() {
+    let mut h = Harness::new();
+    h.size = vec2(1280.0, 2400.0);
+    let id = h.app.music.lib.create_playlist("Guardada").unwrap();
+    h.app.go(Tab::Playlists);
+    h.frame(vec![]);
+    let card = h.find_exact("Guardada");
+    h.click(card, PointerButton::Secondary);
+    let at = h.find("Mover para a pasta");
+    h.click(at, PointerButton::Primary);
+    let at = h.find("Nova pasta…");
+    h.click(at, PointerButton::Primary);
+    h.frame(vec![Event::Text("Festas".into())]);
+    let at = h.find_exact("Criar");
+    h.click(at, PointerButton::Primary);
+    let folder = h.app.music.folders.iter().find(|f| f.name == "Festas").expect("criou").id;
+    assert_eq!(h.app.music.playlist(id).unwrap().folder, folder);
+    let at = h.find("Festas");
+    let texts = h.click(at, PointerButton::Primary);
+    assert!(!texts.iter().any(|(t, _)| t == "Guardada"), "fechada, esconde");
+    h.app.music.lib.delete_folder(folder);
+    h.frame(vec![]);
+    assert!(h.frame(vec![]).iter().any(|(t, _)| t == "Guardada"), "sem a pasta, volta para fora");
+    h.app.music.lib.delete_playlist(id);
+}
+
+#[test]
+fn lyrics_are_translated_searched_and_turned_into_a_card() {
+    let mut h = Harness::new();
+    let id = h.app.music.tracks[3].id;
+    h.app.music.lib.keep_net_lyrics(id, Some("[00:01.00]Primeira linha cantada\n[00:05.00]Segunda linha cantada"));
+    h.app.music.lib.set_translation(id, "First line\nSecond line");
+    h.app.music.play_all(vec![id], "t");
+    h.app.music.pause();
+    h.app.config.queue_panel = true;
+    h.app.player_ui.lyrics_tab = true;
+    let mut texts = vec![];
+    for _ in 0..100 {
+        texts = h.frame(vec![]);
+        if has(&texts, "Second line") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(has(&texts, "Segunda linha cantada") && has(&texts, "Second line"));
+    let mut hit = None;
+    for _ in 0..100 {
+        hit = crate::ui::command::search(&h.app, "segunda linha").into_iter().find(|x| x.group == crate::ui::command::Group::Lyrics);
+        if hit.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.frame(vec![]);
+    }
+    assert_eq!(hit.expect("acha pela letra").title, "“Segunda linha cantada”");
+    for size in [vec2(1280.0, 800.0), vec2(700.0, 450.0)] {
+        h.size = size;
+        super::lyrics_ui::open_card(&mut h.app, None);
+        h.overflows();
+        assert!(has(&h.frame(vec![]), "Salvar imagem"));
+        super::lyrics_ui::open_translation(&mut h.app);
+        h.app.lib.lyrics.card = None;
+        h.overflows();
+        h.app.lib.lyrics.translate = None;
+    }
+    h.app.config.queue_panel = false;
+    h.app.player_ui.lyrics_tab = false;
+}
+
+#[test]
+fn the_phone_can_drive_what_plays_here() {
+    use crate::sync::remote::{Cmd, run, state};
+    let mut h = Harness::new();
+    let ids: Vec<i64> = h.app.music.tracks.iter().take(4).map(|t| t.id).collect();
+    h.app.music.queue.set_shuffle(false);
+    h.app.music.play_all(ids.clone(), "Lista");
+    h.app.music.pause();
+    h.app.music.queue.user.clear();
+    run(&mut h.app, Cmd::Next);
+    run(&mut h.app, Cmd::Enqueue(ids[0]));
+    run(&mut h.app, Cmd::Volume(0.5));
+    let s = state(&h.app);
+    assert_eq!((s["current"]["trackId"].as_i64(), s["contextName"].as_str()), (Some(ids[1]), Some("Lista")));
+    assert_eq!((s["next"][0]["trackId"].as_i64(), s["next"][1]["trackId"].as_i64()), (Some(ids[0]), Some(ids[2])));
+    assert_eq!(s["volume"].as_f64(), Some(0.5));
+    assert!(!s.to_string().contains("/nada/"), "caminhos não saem daqui");
+    run(&mut h.app, Cmd::Jump(1));
+    assert_eq!(h.app.music.queue.current, Some(ids[2]));
+    run(&mut h.app, Cmd::Play(-1, None));
+    assert_eq!(h.app.music.queue.current, Some(ids[2]), "música que não existe não muda nada");
 }

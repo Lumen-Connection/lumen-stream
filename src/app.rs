@@ -164,6 +164,8 @@ pub enum Undo {
     Batch(i64),
     /// Uma correção de artista e o valor que ela tinha.
     Artist { name: String, kind: &'static str, before: Option<String> },
+    /// A ordem que uma playlist tinha.
+    Order(i64, Vec<i64>),
 }
 
 pub struct Toast {
@@ -391,6 +393,8 @@ impl App {
             crate::music::Music::new(":memory:".into(), ctx).expect("SQLite em memória")
         });
         music.set_sound(config.sound.live());
+        music.set_fresh_shuffle(config.fresh_shuffle);
+        music.measure_new = config.analyze;
         music.set_device(Some(config.output_device.clone()).filter(|d| !d.is_empty()));
         let news = crate::ui::news::at_start(&mut config);
         if !config.music_folders.is_empty() {
@@ -534,6 +538,8 @@ impl App {
         self.lib.open_playlist = None;
         self.lib.open_smart = None;
         self.lib.open_rule = None;
+        self.lib.care.open = false;
+        self.lib.care.list = None;
         self.lib.group = None;
         self.lib.search.clear();
         self.lib.selected.clear();
@@ -573,12 +579,17 @@ impl App {
             self.sync = None;
         } else if self.sync.is_none() {
             let wake = ctx.clone();
-            let started = crate::sync::SyncServer::start(&self.config.db_path(), move || {
-                crate::music::library::bump();
+            let started = crate::sync::SyncServer::start(&self.config.db_path(), move |changed| {
+                if changed {
+                    crate::music::library::bump();
+                }
                 wake.request_repaint();
             });
             match started {
-                Ok(s) => self.sync = Some(s),
+                Ok(s) => {
+                    s.share_history(self.config.sync_history);
+                    self.sync = Some(s);
+                }
                 Err(e) => {
                     crate::applog::error(&format!("sincronização: {e}"));
                     self.sync_error = Some(e);
@@ -643,6 +654,8 @@ impl App {
         self.music.attach_media(frame, ctx);
         crate::ui::clip_finder::tick(self);
         crate::ui::batch::tick(self, ctx);
+        crate::ui::care_ui::tick(self);
+        crate::sync::remote::tick(self);
         self.pump_queue();
         self.tray_tick(ctx);
 
@@ -828,6 +841,10 @@ impl App {
                 self.toast(if pt { "Restaurado" } else { "Restored" }, false);
             }
             Undo::Batch(batch) => crate::ui::batch::undo(self, batch),
+            Undo::Order(playlist, ids) => {
+                self.music.lib.reorder_playlist(playlist, &ids);
+                self.toast(if pt { "Desfeito" } else { "Undone" }, false);
+            }
             Undo::Artist { name, kind, before } => {
                 self.music.lib.restore_artist_rule(&name, kind, before.as_deref());
                 self.toast(if pt { "Desfeito" } else { "Undone" }, false);
@@ -1204,6 +1221,7 @@ impl App {
         if *cover != CoverEdit::Keep {
             self.music.covers.forget(&crate::music::covers::Art::Track(path.to_string()));
         }
+        self.music.lib.forget_file_look(path);
         (saved, kept_here)
     }
 

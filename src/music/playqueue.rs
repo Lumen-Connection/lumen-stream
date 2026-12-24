@@ -4,6 +4,9 @@
 //! curtidas, busca). A **fila manual** é o que o usuário pôs com "Adicionar à
 //! fila": toca primeiro, uma vez só, e depois o contexto segue de onde parou.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Repeat {
     #[default]
@@ -45,7 +48,23 @@ pub struct PlayQueue {
     pub shuffle: bool,
     pub repeat: Repeat,
     seed: u64,
+    /// Para o aleatório não repetir o que acabou de tocar nem juntar um artista.
+    /// `None` = sorteio puro. A cópia do `peek` só leva a referência.
+    hints: Option<Arc<HashMap<i64, Hint>>>,
 }
+
+/// O que o aleatório leva em conta de cada música.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hint {
+    pub artist: u64,
+    /// Há quanto tempo tocou, em horas; `u32::MAX` = nunca.
+    pub hours_ago: u32,
+}
+
+/// Tocada há menos que isto vai para o fim do sorteio.
+const RECENT_HOURS: u32 = 24;
+/// Quantas músicas devem separar duas do mesmo artista.
+const APART: usize = 3;
 
 impl PlayQueue {
     pub fn new(seed: u64) -> Self {
@@ -89,6 +108,7 @@ impl PlayQueue {
                 let j = self.random(i + 1);
                 self.order.swap(i, j);
             }
+            self.freshen(at);
             // A atual vai para o começo: o sorteio é do que vem depois dela.
             if let Some(i) = at.and_then(|at| self.order.iter().position(|o| *o == at)) {
                 self.order.swap(0, i);
@@ -97,6 +117,35 @@ impl PlayQueue {
         } else {
             self.cursor = at;
         }
+    }
+
+    pub fn set_hints(&mut self, hints: Option<HashMap<i64, Hint>>) {
+        self.hints = hints.map(Arc::new);
+    }
+
+    /// Arruma o sorteio: as tocadas há pouco vão para o fim e o mesmo artista não
+    /// vem em seguida enquanto houver outro. A ordem sorteada só muda onde precisa.
+    fn freshen(&mut self, at: Option<usize>) {
+        let Some(hints) = self.hints.clone() else { return };
+        let of = |i: usize| self.context.get(i).and_then(|t| hints.get(t)).copied().unwrap_or(Hint { artist: 0, hours_ago: u32::MAX });
+        let (mut left, recent): (Vec<usize>, Vec<usize>) = self.order.iter().partition(|i| of(**i).hours_ago >= RECENT_HOURS);
+        left.extend(recent);
+        let mut out: Vec<usize> = Vec::with_capacity(left.len());
+        if let Some(i) = at.and_then(|at| left.iter().position(|o| *o == at)) {
+            out.push(left.remove(i));
+        }
+        // Olha só um pouco à frente: basta para separar, e uma lista enorme não pesa.
+        const LOOK: usize = 40;
+        let mut left: std::collections::VecDeque<usize> = left.into();
+        while !left.is_empty() {
+            let near: Vec<u64> = out.iter().rev().take(APART).map(|i| of(*i).artist).filter(|a| *a != 0).collect();
+            // Não dando para afastar de todas, ao menos não repete a última.
+            let pick = (0..=near.len()).rev().find_map(|n| {
+                left.iter().take(LOOK).position(|i| !near[..n].contains(&of(*i).artist))
+            });
+            out.extend(left.remove(pick.unwrap_or(0)));
+        }
+        self.order = out;
     }
 
     /// Próxima faixa, ou `None` quando acabou. `auto` é o fim natural da música;
@@ -294,6 +343,24 @@ mod tests {
         let cur = q.current.unwrap();
         q.set_shuffle(false);
         assert_eq!(q.upcoming(), (cur + 1..=50).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn fresh_shuffle_spreads_artists_and_leaves_recent_songs_for_last() {
+        for seed in 1..30 {
+            let mut q = PlayQueue::new(seed);
+            // 40 músicas de 5 artistas; as dez primeiras tocaram hoje.
+            let hint = |i: i64| Hint { artist: 1 + i as u64 % 5, hours_ago: if i <= 10 { 2 } else { u32::MAX } };
+            q.set_hints(Some((1..=40).map(|i| (i, hint(i))).collect()));
+            q.play(20, (1..=40).collect(), "t");
+            q.set_shuffle(true);
+            let got: Vec<i64> = std::iter::once(20).chain(q.upcoming()).collect();
+            assert_eq!(got.iter().collect::<std::collections::HashSet<_>>().len(), 40);
+            let early = got[..25].iter().filter(|i| **i <= 10).count();
+            assert!(early <= 2, "{got:?}");
+            let twins = got.windows(2).filter(|w| hint(w[0]).artist == hint(w[1]).artist).count();
+            assert!(twins <= 2, "{got:?}");
+        }
     }
 
     #[test]

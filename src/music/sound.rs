@@ -57,6 +57,8 @@ pub struct Settings {
     pub presets: Vec<Preset>,
     /// Segundos de uma música entrando por cima da outra; 0 desliga.
     pub crossfade_secs: u8,
+    /// Pula o silêncio entre as músicas e escolhe quanto misturar.
+    pub smart: bool,
 }
 
 pub const MAX_CROSSFADE_SECS: u8 = 12;
@@ -68,6 +70,7 @@ pub struct Live {
     pub level: Option<Level>,
     /// Segundos de crossfade; 0 emenda sem misturar.
     pub crossfade: u8,
+    pub smart: bool,
 }
 
 impl Settings {
@@ -76,6 +79,7 @@ impl Settings {
             eq: self.eq_on.then(|| self.gains.map(clamp_db)),
             level: self.normalize.then_some(self.level),
             crossfade: self.crossfade_secs.min(MAX_CROSSFADE_SECS),
+            smart: self.smart,
         }
     }
 
