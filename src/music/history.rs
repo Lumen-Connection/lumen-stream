@@ -256,6 +256,59 @@ pub fn rhythm(rows: &[Play], period: Period) -> Vec<i64> {
     out
 }
 
+/// As músicas do período, da mais ouvida para a menos.
+pub fn favourites(rows: &[Play], max: usize) -> Vec<i64> {
+    let mut sum: HashMap<i64, (i64, i64)> = HashMap::new();
+    for r in rows {
+        let s = sum.entry(r.track).or_default();
+        s.0 += r.plays;
+        s.1 += r.ms;
+    }
+    let mut list: Vec<(i64, (i64, i64))> = sum.into_iter().filter(|x| x.1.0 > 0).collect();
+    list.sort_by_key(|(id, s)| (std::cmp::Reverse(*s), *id));
+    list.into_iter().take(max).map(|x| x.0).collect()
+}
+
+/// Um mês com escutas, para a máquina do tempo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Month {
+    pub period: Period,
+    pub ms: i64,
+    pub tracks: Vec<i64>,
+}
+
+/// Os meses com o que ouvir de novo, do mais novo ao mais antigo. O atual fica fora:
+/// ainda não é lembrança.
+pub fn months(rows: &[Play], now_ms: i64) -> Vec<Month> {
+    let mut by: std::collections::BTreeMap<(i32, u32), Vec<Play>> = Default::default();
+    for r in rows {
+        if let Period::Month { year, month } = Period::month_of(r.at) {
+            by.entry((year, month)).or_default().push(r.clone());
+        }
+    }
+    let now = Period::month_of(now_ms);
+    let list = by.into_iter().rev().map(|((year, month), rows)| Month {
+        period: Period::Month { year, month },
+        ms: rows.iter().map(|r| r.ms).sum(),
+        tracks: favourites(&rows, 50),
+    });
+    list.filter(|m| m.period != now && !m.tracks.is_empty()).collect()
+}
+
+/// O que se ouvia nesta época do ano, no ano mais recente que tenha algo: 10 dias
+/// para cada lado da data de hoje.
+pub fn this_time(rows: &[Play], now_ms: i64) -> Option<(i32, Vec<i64>)> {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let today = Local.timestamp_millis_opt(now_ms).earliest()?;
+    (1..=20).find_map(|back| {
+        let then = today.date_naive().checked_sub_months(chrono::Months::new(12 * back))?;
+        let at = Local.from_local_datetime(&then.and_hms_opt(12, 0, 0)?).earliest()?.timestamp_millis();
+        let near: Vec<Play> = rows.iter().filter(|r| (r.at - at).abs() <= 10 * DAY).cloned().collect();
+        let ids = favourites(&near, 50);
+        (ids.len() >= 5).then_some((then.year(), ids))
+    })
+}
+
 impl Library {
     pub fn plays_between(&self, from: i64, to: i64) -> Vec<Play> {
         let Ok(mut stmt) = self.conn.prepare(
@@ -295,6 +348,19 @@ mod tests {
         let t = NewTrack { title: "Um".into(), artist: "Banda".into(), path: "/m/1".into(), ..Default::default() };
         let id = lib.add_track(&t).unwrap().0;
         (lib, id)
+    }
+
+    #[test]
+    fn past_months_and_this_time_of_the_year() {
+        let at = |y: i32, m: u32, d: u32| Local.with_ymd_and_hms(y, m, d, 12, 0, 0).unwrap().timestamp_millis();
+        let play = |track: i64, at: i64, plays: i64| Play { track, at, plays, ms: 1000, ..Default::default() };
+        let mut rows = vec![play(1, at(2025, 3, 2), 1), play(2, at(2025, 3, 9), 3), play(9, at(2026, 3, 1), 4)];
+        let m = months(&rows, at(2026, 3, 5));
+        assert_eq!(m.len(), 1, "o mês de agora fica fora");
+        assert_eq!((m[0].period, m[0].tracks.as_slice()), (Period::Month { year: 2025, month: 3 }, [2, 1].as_slice()));
+        assert_eq!(this_time(&rows, at(2026, 3, 5)), None, "duas músicas são pouco");
+        rows.extend((10..14).map(|i| play(i, at(2025, 3, 1), 1)));
+        assert_eq!(this_time(&rows, at(2026, 3, 5)).map(|x| (x.0, x.1.len())), Some((2025, 6)));
     }
 
     fn rows(lib: &Library) -> Vec<(String, String, i64, i64)> {

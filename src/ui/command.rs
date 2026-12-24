@@ -21,11 +21,14 @@ pub enum Cmd {
     ClearTemp,
     Mini,
     News,
+    Care,
     PlayTrack(i64),
     OpenPlaylist(i64),
     OpenRule(i64),
     OpenSmart(Smart),
     OpenArtist(String),
+    /// Toca a partir de um verso.
+    PlayLyric(i64, i64),
 }
 
 pub fn all_commands(pt: bool) -> Vec<(String, Cmd)> {
@@ -64,6 +67,7 @@ pub fn all_commands(pt: bool) -> Vec<(String, Cmd)> {
         ),
         (format!("{}  Mini player", ic::PICTURE_IN_PICTURE), Cmd::Mini),
         (format!("{}  {}", ic::SPARKLE, if pt { "Novidades desta versão" } else { "What's new" }), Cmd::News),
+        (format!("{}  {}", ic::CHECK_SQUARE, if pt { "Pendências da biblioteca" } else { "Library to-dos" }), Cmd::Care),
     ];
     cmds.retain(|(_, cmd)| match cmd {
         Cmd::Go(tab) => tab.visible(),
@@ -77,6 +81,7 @@ pub enum Group {
     Artists,
     Songs,
     Playlists,
+    Lyrics,
     Actions,
 }
 
@@ -140,6 +145,17 @@ pub fn search(app: &App, query: &str) -> Vec<Hit> {
         out.extend(Smart::ALL.iter().filter(|s| words(&fold(library_tab::smart_name(**s, p)))).map(|s| {
             playlist(library_tab::smart_name(*s, p), auto.into(), library_tab::smart_cover(*s), Cmd::OpenSmart(*s))
         }));
+        out.extend(app.music.find_in_lyrics(query, 5).into_iter().filter_map(|(id, line)| {
+            let t = app.music.track(id)?;
+            Some(Hit {
+                group: Group::Lyrics,
+                title: format!("“{}”", line.text.trim()),
+                sub: widgets::track_line(t),
+                cover: Some(CoverRef::track(t)),
+                icon: String::new(),
+                cmd: Cmd::PlayLyric(id, line.at_ms.unwrap_or(0)),
+            })
+        }));
     }
     for (label, cmd) in all_commands(p) {
         let (icon, name) = label.split_once("  ").unwrap_or(("", &label));
@@ -178,7 +194,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
                 chosen = hits.get(app.cmd_at).map(|h| h.cmd.clone());
             }
         });
-        let hint = tr(p, "Buscar música, artista, playlist ou ação…", "Search songs, artists, playlists or actions…");
+        let hint = tr(p, "Buscar música, artista, trecho da letra ou ação…", "Search songs, artists, lyrics or actions…");
         let field = ui.add(
             egui::TextEdit::singleline(&mut app.cmd_query)
                 .hint_text(format!("{}  {hint}", ic::MAGNIFYING_GLASS))
@@ -210,6 +226,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
                             Group::Artists => tr(p, "Artistas", "Artists"),
                             Group::Songs => tr(p, "Músicas", "Songs"),
                             Group::Playlists => "Playlists",
+                            Group::Lyrics => tr(p, "Na letra", "In the lyrics"),
                             Group::Actions => tr(p, "Ações", "Actions"),
                         },
                     );
@@ -280,6 +297,15 @@ pub fn run(app: &mut App, cmd: Cmd) {
             let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
             app.music.play(id, all, if pt { "Biblioteca" } else { "Library" });
         }
+        Cmd::PlayLyric(id, at) => {
+            run(app, Cmd::PlayTrack(id));
+            // Um pouco antes, para o verso não entrar cortado.
+            if at > 2500 {
+                app.music.seek(at as u64 - 1500);
+            }
+            app.player_ui.lyrics_tab = true;
+        }
+        Cmd::Care => crate::ui::care_ui::open(app),
         Cmd::Mini => crate::ui::mini::toggle(app),
         Cmd::News => crate::ui::news::open(app),
         Cmd::OpenPlaylist(id) => library_tab::open_playlist(app, id),
@@ -343,8 +369,8 @@ mod tests {
                 Cmd::OpenDownloads => open = true,
                 Cmd::ToggleTheme => theme = true,
                 Cmd::ClearTemp => temp = true,
-                Cmd::Mini | Cmd::News => {}
-                Cmd::PlayTrack(_) | Cmd::OpenPlaylist(_) | Cmd::OpenRule(_) | Cmd::OpenSmart(_) | Cmd::OpenArtist(_) => unreachable!("só na busca"),
+                Cmd::Mini | Cmd::News | Cmd::Care => {}
+                Cmd::PlayTrack(_) | Cmd::PlayLyric(..) | Cmd::OpenPlaylist(_) | Cmd::OpenRule(_) | Cmd::OpenSmart(_) | Cmd::OpenArtist(_) => unreachable!("só na busca"),
             }
         }
         assert!(gos > 0, "paleta deve navegar para abas");

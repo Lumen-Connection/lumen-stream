@@ -150,6 +150,26 @@ pub struct Config {
     pub clip_limit_gb: u32,
     #[serde(default)]
     pub queue_panel: bool,
+    /// Medir BPM, tom e energia das músicas, neste computador.
+    #[serde(default)]
+    pub analyze: bool,
+    /// Buscar letras no LRCLIB. Desligada até a pessoa ler o que será enviado.
+    #[serde(default)]
+    pub online_lyrics: bool,
+    /// Completar dados pelo MusicBrainz e AcoustID. Desligada, como a de cima.
+    #[serde(default)]
+    pub online_info: bool,
+    #[serde(default)]
+    pub acoustid_key: String,
+    /// O aleatório evita o que tocou há pouco e o mesmo artista em seguida.
+    #[serde(default = "default_true")]
+    pub fresh_shuffle: bool,
+    /// Mandar o histórico de escuta para o celular pareado.
+    #[serde(default)]
+    pub sync_history: bool,
+    /// O celular pareado pode comandar o que toca aqui.
+    #[serde(default = "default_true")]
+    pub remote_control: bool,
     /// Equalizador e normalização de volume.
     #[serde(default)]
     pub sound: crate::music::sound::Settings,
@@ -392,6 +412,13 @@ impl Default for Config {
             clip_search: true,
             clip_limit_gb: default_clip_limit(),
             queue_panel: false,
+            analyze: false,
+            online_lyrics: false,
+            online_info: false,
+            acoustid_key: String::new(),
+            fresh_shuffle: true,
+            sync_history: false,
+            remote_control: true,
             sound: Default::default(),
             auto_check_updates: true,
             last_app_update_check: 0,

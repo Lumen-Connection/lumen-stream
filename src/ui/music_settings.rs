@@ -64,6 +64,45 @@ pub fn library_card(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
     });
 }
 
+/// O que o app descobre das músicas: medido aqui, ou buscado se a pessoa deixar.
+pub fn knowledge_card(app: &mut App, ui: &mut Ui) {
+    let p = app.config.lang == Lang::Pt;
+    theme::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        theme::section_label(ui, tr(p, "Conhecer as músicas", "Getting to know your songs"));
+        ui.add_space(4.0);
+        let mut on = app.config.analyze;
+        if theme::check(ui, &mut on, tr(p, "Medir ritmo, tom e energia", "Measure tempo, key and energy")).changed() {
+            crate::ui::care_ui::set_analyze(app, on);
+        }
+        match app.music.jobs.sound.now() {
+            Some((done, total)) => note(ui, &if p { format!("Medindo {done} de {total}…") } else { format!("Measuring {done} of {total}…") }),
+            None => note(ui, tr(p, "Feito neste computador, uns segundos por música. Alimenta a rádio por humor, os caminhos e as transições.", "Done on this computer, a few seconds per song. Feeds the mood radio, paths and transitions.")),
+        }
+        if theme::check(ui, &mut app.config.online_lyrics, tr(p, "Buscar letras no LRCLIB", "Find lyrics on LRCLIB")).changed() {
+            app.config.save();
+        }
+        note(ui, tr(p, "Envia nome da música, artista e duração quando você abre a letra de uma música que não tem.", "Sends song name, artist and duration when you open the lyrics of a song that has none."));
+        if theme::check(ui, &mut app.config.online_info, tr(p, "Completar dados pelo MusicBrainz", "Fill in details from MusicBrainz")).changed() {
+            app.config.save();
+        }
+        note(ui, tr(p, "Só quando você pede. Envia nome da música e artista; você confere antes de gravar.", "Only when you ask. Sends song name and artist; you check before saving."));
+        ui.horizontal_wrapped(|ui| {
+            let l = crate::ui::widgets::row_label(ui, tr(p, "Chave do AcoustID", "AcoustID key"));
+            let field = egui::TextEdit::singleline(&mut app.config.acoustid_key).desired_width(180.0).margin(egui::vec2(10.0, 7.0));
+            if ui.add(field).labelled_by(l.id).lost_focus() {
+                app.config.save();
+            }
+            ui.hyperlink_to(tr(p, "Criar uma, grátis", "Create one, free"), "https://acoustid.org/new-application");
+        });
+        note(ui, tr(p, "Permite reconhecer uma música sem nome pelo som.", "Lets the app recognize an unnamed song by its sound."));
+        // Na horizontal, senão o botão estica até a borda do cartão.
+        if ui.horizontal(|ui| ui.add(theme::ghost_button(tr(p, "Ver pendências", "See to-dos"))).clicked()).inner {
+            crate::ui::care_ui::open(app);
+        }
+    });
+}
+
 pub fn sync_card(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
     let p = app.config.lang == Lang::Pt;
     theme::card_frame().show(ui, |ui| {
@@ -108,6 +147,19 @@ pub fn sync_card(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
                 let s = if p { "Se ele não aparecer na lista, digite o endereço" } else { "If it isn't listed, type the address" };
                 note(ui, &format!("{s} {ip}:{}", server.port));
             }
+        }
+        if app.sync.is_some() {
+            ui.add_space(8.0);
+            if theme::check(ui, &mut app.config.remote_control, tr(p, "Deixar o celular controlar o que toca aqui", "Let the phone control what plays here")).changed() {
+                app.config.save();
+            }
+            if theme::check(ui, &mut app.config.sync_history, tr(p, "Levar o histórico de escuta para o celular", "Take the listening history to the phone")).changed() {
+                app.config.save();
+                if let Some(s) = &app.sync {
+                    s.share_history(app.config.sync_history);
+                }
+            }
+            note(ui, tr(p, "O histórico vai direto para o celular pareado e completa a retrospectiva dele.", "The history goes straight to the paired phone and completes its recap."));
         }
         devices(app, ui, p);
     });

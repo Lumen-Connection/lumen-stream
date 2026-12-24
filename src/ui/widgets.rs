@@ -13,6 +13,15 @@ pub fn tr(pt: bool, a: &'static str, b: &'static str) -> &'static str {
     if pt { a } else { b }
 }
 
+/// Rótulo ao lado de campo ou botão, no meio da altura deles. A linha que quebra
+/// alinha tudo pelo topo, e o texto ficaria mais alto que o vizinho.
+pub fn row_label(ui: &mut Ui, text: impl Into<egui::RichText>) -> egui::Response {
+    let label = egui::WidgetText::from(text.into());
+    let width = label.clone().into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(vec2(width, 34.0), layout, |ui| ui.add(egui::Label::new(label).extend())).inner
+}
+
 pub fn clock(ms: u64) -> String {
     let s = ms / 1000;
     match s / 3600 {

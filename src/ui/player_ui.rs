@@ -29,6 +29,8 @@ pub struct PlayerUi {
     drag: Option<(usize, usize)>,
     /// Linha da letra que já está centralizada, para não brigar com a rolagem.
     lyric_line: Option<(i64, usize)>,
+    /// Música cuja letra já se procurou.
+    asked: Option<i64>,
     /// Imagem do clipe. Só existe enquanto a tela cheia o mostra.
     clip: Option<Screen>,
 }
@@ -354,7 +356,8 @@ pub fn panel_content(app: &mut App, ui: &mut Ui) {
     });
     ui.add_space(6.0);
     if app.player_ui.lyrics_tab {
-        lyrics_view(app, ui, 17.0);
+        // Na tela cheia a letra divide o espaço com a capa e pode ser lida de longe.
+        lyrics_view(app, ui, if app.player_ui.fullscreen { 23.0 } else { 17.0 });
     } else {
         queue_view(app, ui);
     }
@@ -531,22 +534,33 @@ pub fn sung_line(app: &mut App) -> Option<String> {
 
 fn lyrics_view(app: &mut App, ui: &mut Ui, size: f32) {
     let p = pt(app);
-    let Some(lines) = app.music.lyrics() else {
+    let Some(sheet) = app.music.sheet() else {
         ui.add(egui::Spinner::new().color(theme::accent_text()));
         return;
     };
-    if lines.is_empty() {
-        let hint = tr(
-            p,
-            "Esta música não tem letra. Transcreva-a no Converter, ou coloque um arquivo .lrc com o mesmo nome na pasta dela.",
-            "No lyrics for this song. Transcribe it in Converter, or put a .lrc file with the same name in its folder.",
-        );
-        ui.add(egui::Label::new(RichText::new(hint).color(theme::text_muted())).wrap());
-        return;
-    }
+    let lines = &sheet.lines;
     let track = app.music.queue.current.unwrap_or_default();
+    if lines.is_empty() {
+        return no_lyrics(app, ui, track);
+    }
     let song = app.music.song_position_ms();
-    let now = song.and_then(|ms| current_line(&lines, ms));
+    let now = song.and_then(|ms| current_line(lines, ms));
+    ui.horizontal(|ui| {
+        if theme::icon_button(ui, ic::TRANSLATE, 17.0, !sheet.translation.is_empty(), tr(p, "Tradução…", "Translation…")).clicked() {
+            crate::ui::lyrics_ui::open_translation(app);
+        }
+        if theme::icon_button(ui, ic::IMAGE_SQUARE, 17.0, false, tr(p, "Trecho como imagem…", "Excerpt as image…")).clicked() {
+            crate::ui::lyrics_ui::open_card(app, now);
+        }
+        if sheet.from_net {
+            let tip = tr(p, "Letra do LRCLIB. Clique se não for a desta música.", "Lyrics from LRCLIB. Click if they're not for this song.");
+            if theme::icon_button(ui, ic::X_CIRCLE, 17.0, false, tip).clicked() {
+                app.music.lib.drop_net_lyrics(track);
+                app.player_ui.asked = Some(track);
+                app.music.forget_lyrics();
+            }
+        }
+    });
     let mut seek = None;
     egui::ScrollArea::vertical().id_salt(("letra", track)).auto_shrink(false).show(ui, |ui| {
         ui.add_space(8.0);
@@ -565,6 +579,11 @@ fn lyrics_view(app: &mut App, ui: &mut Ui, size: f32) {
             if let (true, Some(t)) = (r.clicked(), l.at_ms) {
                 seek = Some(t.max(0) as u64);
             }
+            if let Some(other) = sheet.translation.get(i).filter(|s| !s.is_empty()) {
+                let color = if now == Some(i) { theme::accent_text() } else { theme::text_muted() };
+                ui.add(egui::Label::new(RichText::new(other).size(size * 0.82).color(color)).wrap());
+                ui.add_space(4.0);
+            }
             if now == Some(i) && app.player_ui.lyric_line != Some((track, i)) {
                 app.player_ui.lyric_line = Some((track, i));
                 r.scroll_to_me(Some(Align::Center));
@@ -574,6 +593,37 @@ fn lyrics_view(app: &mut App, ui: &mut Ui, size: f32) {
     });
     if let Some(ms) = seek {
         app.music.seek(ms);
+    }
+}
+
+/// Sem letra: com a busca ligada, procura uma vez; desligada, oferece.
+fn no_lyrics(app: &mut App, ui: &mut Ui, track: i64) {
+    use crate::ui::care_ui::{self, Ask};
+    let p = pt(app);
+    if app.music.jobs.lyrics.now().is_some() {
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new().color(theme::accent_text()));
+            ui.label(RichText::new(tr(p, "Procurando a letra…", "Looking for lyrics…")).color(theme::text_muted()));
+        });
+        return;
+    }
+    if app.player_ui.asked != Some(track) {
+        app.player_ui.asked = Some(track);
+        // Perguntada há menos de um mês, a resposta seria a mesma.
+        if app.config.online_lyrics && app.music.lib.without_lyrics().contains(&track) {
+            return care_ui::start(app, ui.ctx(), Ask::Lyrics, &[track]);
+        }
+    }
+    let hint = tr(
+        p,
+        "Esta música não tem letra. Busque na internet, transcreva-a no Converter ou coloque um arquivo .lrc com o mesmo nome na pasta dela.",
+        "No lyrics for this song. Look online, transcribe it in Converter, or put a .lrc file with the same name in its folder.",
+    );
+    ui.add(egui::Label::new(RichText::new(hint).color(theme::text_muted())).wrap());
+    ui.add_space(6.0);
+    let label = format!("{}  {}", ic::GLOBE, tr(p, "Buscar letra", "Find lyrics"));
+    if ui.add(theme::ghost_button(&label)).clicked() {
+        care_ui::ask(app, ui.ctx(), Ask::Lyrics, vec![track]);
     }
 }
 

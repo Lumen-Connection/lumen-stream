@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Source};
 
 use super::loudness::{self, Slot};
+use super::mix::Transition;
 use super::sound::{Live, MAX_CROSSFADE_SECS, Processor};
 
 const RATE: u32 = 48_000;
@@ -52,7 +53,7 @@ enum Cmd {
     /// Próxima da fila: medir antes de chegar a vez dela.
     Prepare(PathBuf),
     /// Quem entra quando esta acabar, ou ninguém.
-    Next(Option<(i64, PathBuf, u64)>),
+    Next(Option<(i64, PathBuf, Transition)>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -88,6 +89,10 @@ struct Upcoming {
     path: PathBuf,
     /// Quantas amostras ela toca por cima do final da atual.
     fade: u64,
+    /// Onde a atual deve acabar, em ms do arquivo dela; 0 = no fim de verdade.
+    cut_ms: u64,
+    /// De onde esta começa.
+    from_ms: u64,
     source: FfmpegSource,
 }
 
@@ -176,10 +181,10 @@ impl Player {
     }
 
     /// Deixa a faixa `id` pronta para entrar assim que a atual acabar, ou
-    /// `fade_ms` antes, por cima dela. `None` desfaz. Carregar outra música ou
-    /// parar também desfaz.
-    pub fn set_next(&self, next: Option<(i64, &Path, u64)>) {
-        self.send(Cmd::Next(next.map(|(id, path, fade)| (id, path.to_path_buf(), fade))));
+    /// `fade_ms` antes, por cima dela, pulando o silêncio que a passagem mandar.
+    /// `None` desfaz. Carregar outra música ou parar também desfaz.
+    pub fn set_next(&self, next: Option<(i64, &Path, Transition)>) {
+        self.send(Cmd::Next(next.map(|(id, path, how)| (id, path.to_path_buf(), how))));
     }
 
     pub fn stop(&self) {
@@ -382,10 +387,10 @@ impl Worker {
             Cmd::Prepare(path) => self.measure(&path),
             Cmd::Next(next) => {
                 // Se não abrir, a troca acontece do jeito comum e o erro aparece lá.
-                let upcoming = next.filter(|(_, path, _)| path.exists()).and_then(|(id, path, fade_ms)| {
+                let upcoming = next.filter(|(_, path, _)| path.exists()).and_then(|(id, path, how)| {
                     self.measure(&path);
-                    let source = self.decode(&path, 0, Arc::default()).ok()?;
-                    Some(Upcoming { id, path, fade: to_samples(fade_ms), source })
+                    let source = self.decode(&path, how.from_ms, Arc::default()).ok()?;
+                    Some(Upcoming { id, path, fade: to_samples(how.fade_ms), cut_ms: how.cut_ms, from_ms: how.from_ms, source })
                 });
                 *self.shared.next.lock().unwrap() = upcoming;
             }
@@ -395,7 +400,8 @@ impl Worker {
     fn decode(&self, path: &Path, from_ms: u64, clock: Arc<AtomicU64>) -> std::io::Result<FfmpegSource> {
         // Para saber a tempo onde o arquivo acaba, o que fica decodificado à
         // frente precisa cobrir o crossfade inteiro.
-        let ahead_ms = self.shared.sound.lock().unwrap().crossfade as u64 * 1000;
+        let live = *self.shared.sound.lock().unwrap();
+        let ahead_ms = (live.crossfade as u64 * 1000).max(if live.smart { 6000 } else { 0 });
         let chunks = CHUNKS + (to_samples(ahead_ms) / (CHUNK_FRAMES as u64 * CHANNELS as u64)) as usize;
         let mut source = FfmpegSource::spawn(&self.ffmpeg, path, from_ms, clock, chunks)?;
         source.shape = Some(Shaping::new(self.shared.clone(), self.loudness.slot(path)));
@@ -572,6 +578,8 @@ struct FfmpegSource {
     /// Amostras já tiradas daqui, e quantas são ao todo, quando o ffmpeg termina.
     taken: u64,
     total: Arc<AtomicU64>,
+    /// De que ponto do arquivo se começou a ler.
+    origin_ms: u64,
     done: Arc<AtomicBool>,
     error: Arc<Mutex<Option<String>>>,
     shape: Option<Shaping>,
@@ -617,6 +625,7 @@ impl FfmpegSource {
             clock,
             taken: 0,
             total,
+            origin_ms: from_ms,
             done: Arc::default(),
             error,
             shape: None,
@@ -727,18 +736,27 @@ impl Deck {
         Deck { track, tail: None, mixed: None, silence: 0, shared, generation }
     }
 
-    /// Já é hora de a preparada entrar por cima? Devolve a duração da mistura.
+    /// Já é hora de a preparada entrar? Devolve a duração da mistura; zero troca de
+    /// uma vez, onde a música acabou e só sobrou silêncio.
     fn fade_due(&self) -> Option<u64> {
         if self.tail.is_some() || self.track.taken % FADE_CHECK != 0 {
             return None;
         }
-        let length = self.track.length()?;
+        let next = self.shared.next.try_lock().ok()?;
+        let up = next.as_ref()?;
+        // O fim marcado conta do começo do arquivo; as amostras, de onde se leu.
+        let cut = (up.cut_ms > self.track.origin_ms).then(|| to_samples(up.cut_ms - self.track.origin_ms));
+        let length = match (cut, self.track.length()) {
+            (Some(c), Some(n)) => c.min(n),
+            (c, n) => c.or(n)?,
+        };
         let left = length.saturating_sub(self.track.taken);
-        if left == 0 || left > to_samples(MAX_CROSSFADE_SECS as u64 * 1000) {
+        if cut.is_some() && left == 0 && self.track.length() != Some(length) {
+            return Some(0);
+        }
+        if up.fade == 0 || left == 0 || left > to_samples(MAX_CROSSFADE_SECS as u64 * 1000) {
             return None;
         }
-        let next = self.shared.next.try_lock().ok()?;
-        let up = next.as_ref().filter(|up| up.fade > 0)?;
         // Nenhuma das duas passa mais da metade do seu tempo misturada.
         let cap = up.fade.min(length / 2).min(up.source.length().map_or(u64::MAX, |n| n / 2));
         let cap = cap - cap % CHANNELS as u64;
@@ -782,7 +800,7 @@ impl Deck {
         }
         let Some(mut up) = next.take() else { return false };
         *clock = up.source.clock.clone();
-        self.shared.start_ms.store(0, Ordering::Relaxed);
+        self.shared.start_ms.store(up.from_ms, Ordering::Relaxed);
         drop(clock);
         if fade.is_none() {
             if let (Some(old), Some(new)) = (self.track.shape.as_mut(), up.source.shape.as_mut()) {
@@ -831,7 +849,7 @@ impl Iterator for Deck {
         }
         loop {
             if let Some(len) = self.fade_due() {
-                self.advance(Some(len));
+                self.advance(Some(len).filter(|n| *n > 0));
             }
             if self.tail.is_some() {
                 let [left, right] = self.mix();
@@ -886,6 +904,7 @@ mod tests {
             clock: Arc::default(),
             taken: 0,
             total: Arc::new(AtomicU64::new(u64::MAX)),
+            origin_ms: 0,
             done: Arc::default(),
             error: Arc::default(),
             shape: None,
@@ -912,7 +931,7 @@ mod tests {
         let next = source(whole(samples));
         next.total.store(samples.len() as u64, Ordering::Release);
         *d.shared.next.lock().unwrap() =
-            Some(Upcoming { id: 7, path: "b".into(), fade, source: next });
+            Some(Upcoming { id: 7, path: "b".into(), fade, cut_ms: 0, from_ms: 0, source: next });
     }
 
     #[test]
@@ -936,6 +955,39 @@ mod tests {
         assert_eq!(s.heard_ms, to_ms(start as u64));
         assert_eq!(d.shared.samples.lock().unwrap().load(Ordering::Relaxed), 2048);
         assert_eq!(d.shared.heard.load(Ordering::Relaxed), heard.len() as u64);
+    }
+
+    #[test]
+    fn a_marked_ending_jumps_over_the_silence_on_both_sides() {
+        // 1 s de som e 1 s de silêncio; a próxima foi lida já a partir dos 3 s.
+        let n = to_samples(1000) as usize;
+        let mut song = vec![0.5; n];
+        song.extend(vec![0.0; n]);
+        let mut d = deck(whole(&song));
+        prepare(&d, &vec![0.3; n], 0);
+        {
+            let mut next = d.shared.next.lock().unwrap();
+            let up = next.as_mut().unwrap();
+            (up.cut_ms, up.from_ms) = (1000, 3000);
+        }
+        let first: Vec<f32> = (0..n).map(|_| d.next().unwrap()).collect();
+        assert!(first.iter().all(|s| *s == 0.5));
+        assert_eq!(d.next(), Some(0.3), "sem silêncio no meio");
+        assert_eq!(d.shared.position_ms(), 3000, "o relógio conta de onde a nova começou");
+        assert_eq!(1 + std::iter::from_fn(|| d.next()).count(), n);
+    }
+
+    #[test]
+    fn a_crossfade_can_end_where_the_sound_does() {
+        let n = to_samples(1000) as usize;
+        let mut song = vec![0.5; n];
+        song.extend(vec![0.0; n]);
+        let mut d = deck(whole(&song));
+        prepare(&d, &vec![0.5; n], to_samples(200));
+        d.shared.next.lock().unwrap().as_mut().unwrap().cut_ms = 1000;
+        let heard: Vec<f32> = std::iter::from_fn(|| d.next()).collect();
+        assert_eq!(heard.len(), 2 * n - to_samples(200) as usize);
+        assert!(heard.iter().all(|s| *s > 0.4), "nenhum buraco");
     }
 
     #[test]

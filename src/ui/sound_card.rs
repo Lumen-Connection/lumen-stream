@@ -114,6 +114,13 @@ pub fn render(app: &mut App, ui: &mut Ui) {
         ui.add_space(10.0);
         output(app, ui, p, &mut change);
     });
+    ui.add_space(16.0);
+    theme::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        theme::section_label(ui, tr(p, "Entre uma música e outra", "Between songs"));
+        ui.add_space(6.0);
+        passage(app, ui, p, &mut change);
+    });
     if change.apply {
         app.music.set_sound(app.config.sound.live());
     }
@@ -172,6 +179,21 @@ fn crossfade(app: &mut App, ui: &mut Ui, p: bool, change: &mut Change) {
             "Off, one song follows the other with no pause. On, the next one fades in over the ending.",
         ),
     );
+}
+
+/// Como uma música dá lugar à outra.
+fn passage(app: &mut App, ui: &mut Ui, p: bool, change: &mut Change) {
+    let label = tr(p, "Transição sem silêncios", "Skip silences between songs");
+    if theme::check(ui, &mut app.config.sound.smart, label).changed() {
+        change.done();
+    }
+    note(ui, tr(p, "Pula o silêncio no fim e no começo e mistura mais quando ritmo e tom combinam. Precisa do som medido. Músicas seguidas do mesmo álbum não mudam.", "Skips silence at the end and start, and blends more when tempo and key match. Needs measured sound. Consecutive album tracks stay as they are."));
+    ui.add_space(6.0);
+    let label = tr(p, "Aleatório sem repetir artistas e recentes", "Shuffle avoids repeating artists and recent songs");
+    if theme::check(ui, &mut app.config.fresh_shuffle, label).changed() {
+        app.music.set_fresh_shuffle(app.config.fresh_shuffle);
+        change.save = true;
+    }
 }
 
 /// Nome do que está nas faixas agora, e se é uma predefinição da pessoa.

@@ -1,6 +1,6 @@
 [package]
 name = "lumen-stream"
-version = "2.6.0"
+version = "2.7.0"
 edition = "2024"
 description = "Hub de download de mídias focado em throughput, manipulação segura de arquivos e zero rastreamento. Projeto comunitário Lumen Connection."
 repository = "https://github.com/Lumen-Connection/lumen-stream"
@@ -52,6 +52,12 @@ tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 qrcode = { version = "0.14", default-features = false }
 lofty = "0.26"
+# BPM e tom das músicas, no próprio computador. Só recebe amostras: quem decodifica
+# é o ffmpeg. O `rustfft` já vem com ele.
+stratum-dsp = "2.2"
+rustfft = "6"
+# Impressão digital do som, para identificar uma música pelo AcoustID.
+rusty-chromaprint = "0.3"
 # leitura de planilhas (xlsx/xls/ods) p/ conversão nativa em PDF, sem LibreOffice
 calamine = "0.40"
 # exclusão segura de arquivos: move p/ a Lixeira (recuperável) em vez de apagar
@@ -65,3 +71,11 @@ getrandom = "0.4"
 # ícone na bandeja, para tocar com a janela fechada
 [target."cfg(windows)".dependencies]
 tray-icon = { version = "0.29", default-features = false }
+
+# Contas de áudio sem otimização levariam minutos por música.
+[profile.dev.package.stratum-dsp]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+[profile.dev.package.rusty-chromaprint]
+opt-level = 3

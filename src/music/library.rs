@@ -101,8 +101,17 @@ pub struct Playlist {
     pub created_at: i64,
     /// Quando foi fixada na barra lateral; 0 = não está.
     pub pinned_at: i64,
+    /// Pasta em que está; 0 = nenhuma.
+    pub folder: i64,
     pub count: usize,
     pub duration_ms: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Folder {
+    pub id: i64,
+    pub name: String,
+    pub closed: bool,
 }
 
 /// O que sobrevive ao fechamento do app.
@@ -292,11 +301,57 @@ impl Library {
                 name TEXT NOT NULL,
                 rules TEXT NOT NULL,
                 created_at INTEGER NOT NULL DEFAULT 0
+            );
+            -- O que o som e o arquivo dizem de cada música (`facts`).
+            CREATE TABLE IF NOT EXISTS track_facts (
+                track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+                bpm REAL NOT NULL DEFAULT 0,
+                song_key TEXT NOT NULL DEFAULT '',
+                key_by_hand INTEGER NOT NULL DEFAULT 0,
+                energy INTEGER NOT NULL DEFAULT 0,
+                start_ms INTEGER NOT NULL DEFAULT 0,
+                end_ms INTEGER NOT NULL DEFAULT 0,
+                cutoff_hz INTEGER NOT NULL DEFAULT 0,
+                codec TEXT NOT NULL DEFAULT '',
+                kbps INTEGER NOT NULL DEFAULT 0,
+                sample_rate INTEGER NOT NULL DEFAULT 0,
+                bits INTEGER NOT NULL DEFAULT 0,
+                has_cover INTEGER NOT NULL DEFAULT 0,
+                file_stamp TEXT NOT NULL DEFAULT '',
+                sound_stamp TEXT NOT NULL DEFAULT ''
+            );
+            -- Letra de cada música, para buscar por trecho. `origin`: 'file' (do
+            -- arquivo), 'net' (LRCLIB) ou 'none' (não tem).
+            CREATE TABLE IF NOT EXISTS lyrics (
+                track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+                body TEXT NOT NULL DEFAULT '',
+                origin TEXT NOT NULL DEFAULT 'none',
+                translation TEXT NOT NULL DEFAULT '',
+                asked_at INTEGER NOT NULL DEFAULT 0
+            );
+            -- Créditos do MusicBrainz.
+            CREATE TABLE IF NOT EXISTS credits (
+                track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+                mbid TEXT NOT NULL,
+                body TEXT NOT NULL DEFAULT '[]'
+            );
+            -- Pastas de playlists.
+            CREATE TABLE IF NOT EXISTS playlist_folders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                closed INTEGER NOT NULL DEFAULT 0
             );",
         )?;
         // Bancos criados antes de existir a opção de fixar.
         if conn.prepare("SELECT pinned_at FROM playlists LIMIT 0").is_err() {
             conn.execute_batch("ALTER TABLE playlists ADD COLUMN pinned_at INTEGER NOT NULL DEFAULT 0")?;
+        }
+        if conn.prepare("SELECT folder_id FROM playlists LIMIT 0").is_err() {
+            conn.execute_batch("ALTER TABLE playlists ADD COLUMN folder_id INTEGER NOT NULL DEFAULT 0")?;
+        }
+        // De qual celular veio a escuta; vazio = deste computador.
+        if conn.prepare("SELECT device FROM plays LIMIT 0").is_err() {
+            conn.execute_batch("ALTER TABLE plays ADD COLUMN device TEXT NOT NULL DEFAULT ''")?;
         }
         // Idem para o limite de espaço dos clipes.
         if conn.prepare("SELECT seen_at, keep FROM clips LIMIT 0").is_err() {
@@ -474,7 +529,7 @@ impl Library {
 
     pub fn playlists(&self) -> Vec<Playlist> {
         let Ok(mut stmt) = self.conn.prepare(
-            "SELECT p.id, p.name, p.cover_color1, p.cover_color2, p.cover_image, p.created_at, p.pinned_at, \
+            "SELECT p.id, p.name, p.cover_color1, p.cover_color2, p.cover_image, p.created_at, p.pinned_at, p.folder_id, \
                     COUNT(t.id), COALESCE(SUM(t.duration_ms), 0) \
              FROM playlists p \
              LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id \
@@ -492,8 +547,9 @@ impl Library {
                 cover_image: r.get(4)?,
                 created_at: r.get(5)?,
                 pinned_at: r.get(6)?,
-                count: r.get::<_, i64>(7)? as usize,
-                duration_ms: r.get(8)?,
+                folder: r.get(7)?,
+                count: r.get::<_, i64>(8)? as usize,
+                duration_ms: r.get(9)?,
             })
         })
         .map(|rows| rows.flatten().collect())
@@ -566,6 +622,41 @@ impl Library {
 
     pub fn set_playlist_cover(&self, id: i64, image: &str) {
         self.write("UPDATE playlists SET cover_image = ?1 WHERE id = ?2", params![image, id]);
+    }
+
+    // ------------------------------------------------------------- pastas
+
+    pub fn folders(&self) -> Vec<Folder> {
+        self.conn
+            .prepare("SELECT id, name, closed FROM playlist_folders ORDER BY name COLLATE NOCASE, id")
+            .and_then(|mut s| {
+                let row = |r: &Row| Ok(Folder { id: r.get(0)?, name: r.get(1)?, closed: r.get::<_, i64>(2)? != 0 });
+                s.query_map([], row).map(|r| r.flatten().collect())
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn create_folder(&self, name: &str) -> i64 {
+        self.write("INSERT INTO playlist_folders (name) VALUES (?1)", [name.trim()]);
+        self.conn.last_insert_rowid()
+    }
+
+    pub fn rename_folder(&self, id: i64, name: &str) {
+        self.write("UPDATE playlist_folders SET name = ?1 WHERE id = ?2", params![name.trim(), id]);
+    }
+
+    pub fn close_folder(&self, id: i64, closed: bool) {
+        self.write("UPDATE playlist_folders SET closed = ?1 WHERE id = ?2", params![closed as i64, id]);
+    }
+
+    /// Só a pasta some: as playlists voltam a ficar soltas.
+    pub fn delete_folder(&self, id: i64) {
+        self.write("UPDATE playlists SET folder_id = 0 WHERE folder_id = ?1", [id]);
+        self.write("DELETE FROM playlist_folders WHERE id = ?1", [id]);
+    }
+
+    pub fn move_to_folder(&self, playlist: i64, folder: i64) {
+        self.write("UPDATE playlists SET folder_id = ?1 WHERE id = ?2", [folder, playlist]);
     }
 
     pub fn pin_playlist(&self, id: i64, pinned: bool) {
@@ -872,7 +963,7 @@ impl Library {
         self.write("DELETE FROM clips WHERE track_id = ?1", [track]);
     }
 
-    fn write(&self, sql: &str, p: impl rusqlite::Params) {
+    pub(super) fn write(&self, sql: &str, p: impl rusqlite::Params) {
         if let Err(e) = self.conn.execute(sql, p) {
             crate::applog::error(&format!("biblioteca: {e}"));
         }

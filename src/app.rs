@@ -130,7 +130,7 @@ pub struct App {
     /// Erro da inicialização do motor (download do yt-dlp/ffmpeg). Sem isso a
     /// tela de carregamento ficava para sempre quando, p.ex., não há internet
     /// no primeiro uso — o erro ia para o stderr, invisível num app de janela.
-    engine_error: Arc<Mutex<Option<String>>>,
+    pub(crate) engine_error: Arc<Mutex<Option<String>>>,
     /// Estado do autoatualizador do próprio app (ver crate::updater).
     pub app_update: Arc<Mutex<crate::updater::UpdateState>>,
     /// Aviso de nova versão fechado nesta sessão (volta na próxima abertura).
@@ -164,6 +164,8 @@ pub enum Undo {
     Batch(i64),
     /// Uma correção de artista e o valor que ela tinha.
     Artist { name: String, kind: &'static str, before: Option<String> },
+    /// A ordem que uma playlist tinha.
+    Order(i64, Vec<i64>),
 }
 
 pub struct Toast {
@@ -391,6 +393,8 @@ impl App {
             crate::music::Music::new(":memory:".into(), ctx).expect("SQLite em memória")
         });
         music.set_sound(config.sound.live());
+        music.set_fresh_shuffle(config.fresh_shuffle);
+        music.measure_new = config.analyze;
         music.set_device(Some(config.output_device.clone()).filter(|d| !d.is_empty()));
         let news = crate::ui::news::at_start(&mut config);
         if !config.music_folders.is_empty() {
@@ -534,6 +538,8 @@ impl App {
         self.lib.open_playlist = None;
         self.lib.open_smart = None;
         self.lib.open_rule = None;
+        self.lib.care.open = false;
+        self.lib.care.list = None;
         self.lib.group = None;
         self.lib.search.clear();
         self.lib.selected.clear();
@@ -573,12 +579,17 @@ impl App {
             self.sync = None;
         } else if self.sync.is_none() {
             let wake = ctx.clone();
-            let started = crate::sync::SyncServer::start(&self.config.db_path(), move || {
-                crate::music::library::bump();
+            let started = crate::sync::SyncServer::start(&self.config.db_path(), move |changed| {
+                if changed {
+                    crate::music::library::bump();
+                }
                 wake.request_repaint();
             });
             match started {
-                Ok(s) => self.sync = Some(s),
+                Ok(s) => {
+                    s.share_history(self.config.sync_history);
+                    self.sync = Some(s);
+                }
                 Err(e) => {
                     crate::applog::error(&format!("sincronização: {e}"));
                     self.sync_error = Some(e);
@@ -643,6 +654,8 @@ impl App {
         self.music.attach_media(frame, ctx);
         crate::ui::clip_finder::tick(self);
         crate::ui::batch::tick(self, ctx);
+        crate::ui::care_ui::tick(self);
+        crate::sync::remote::tick(self);
         self.pump_queue();
         self.tray_tick(ctx);
 
@@ -828,6 +841,10 @@ impl App {
                 self.toast(if pt { "Restaurado" } else { "Restored" }, false);
             }
             Undo::Batch(batch) => crate::ui::batch::undo(self, batch),
+            Undo::Order(playlist, ids) => {
+                self.music.lib.reorder_playlist(playlist, &ids);
+                self.toast(if pt { "Desfeito" } else { "Undone" }, false);
+            }
             Undo::Artist { name, kind, before } => {
                 self.music.lib.restore_artist_rule(&name, kind, before.as_deref());
                 self.toast(if pt { "Desfeito" } else { "Undone" }, false);
@@ -1204,6 +1221,7 @@ impl App {
         if *cover != CoverEdit::Keep {
             self.music.covers.forget(&crate::music::covers::Art::Track(path.to_string()));
         }
+        self.music.lib.forget_file_look(path);
         (saved, kept_here)
     }
 
@@ -1857,82 +1875,15 @@ impl App {
         self.engine_spawned.store(false, Ordering::Relaxed);
     }
 
-    fn render_loading(&mut self, root: &mut egui::Ui) {
-        use crate::ui::theme;
-        let s = crate::ui::i18n::s(self.config.lang);
-        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
+    pub(crate) fn render_loading(&mut self, root: &mut egui::Ui) {
+        use crate::ui::splash::{self, Act};
         let error = self.engine_error.lock().unwrap().clone();
-        let mut retry = false;
-        let mut open_log = false;
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::bg_app()))
-            .show(root, |ui: &mut egui::Ui| {
-                crate::ui::titlebar::strip(ui, None);
-                crate::ui::titlebar::chrome(ui.ctx(), pt);
-                ui.add_space(ui.available_height() * 0.38);
-                ui.vertical_centered(|ui: &mut egui::Ui| {
-                    ui.label(
-                        egui::RichText::new("◆ Lumen")
-                            .size(34.0)
-                            .family(crate::ui::theme::bold())
-                            .color(theme::accent()),
-                    );
-                    ui.add_space(6.0);
-                    if let Some(err) = &error {
-                        ui.label(
-                            egui::RichText::new(if pt {
-                                "Não foi possível preparar o motor de download"
-                            } else {
-                                "Couldn't set up the download engine"
-                            })
-                            .size(15.0)
-                            .color(theme::text()),
-                        );
-                        ui.label(
-                            egui::RichText::new(if pt {
-                                "Na primeira execução o app baixa o yt-dlp e o ffmpeg. Confira a conexão com a internet e tente de novo."
-                            } else {
-                                "On first run the app downloads yt-dlp and ffmpeg. Check your internet connection and try again."
-                            })
-                            .size(13.0)
-                            .color(theme::text_muted()),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new(err).size(12.0).color(theme::text_muted()));
-                        ui.add_space(14.0);
-                        if ui
-                            .add(theme::accent_button(if pt { "Tentar de novo" } else { "Try again" }))
-                            .clicked()
-                        {
-                            retry = true;
-                        }
-                        if ui
-                            .add(theme::ghost_button(if pt { "Abrir log" } else { "Open log" }))
-                            .clicked()
-                        {
-                            open_log = true;
-                        }
-                    } else {
-                        ui.label(
-                            egui::RichText::new(s.loading_engine)
-                                .size(15.0)
-                                .color(theme::text()),
-                        );
-                        ui.label(
-                            egui::RichText::new(s.loading_engine_sub)
-                                .size(13.0)
-                                .color(theme::text_muted()),
-                        );
-                        ui.add_space(16.0);
-                        ui.add(egui::Spinner::new().color(theme::accent()).size(28.0));
-                    }
-                });
-            });
-        if retry {
-            self.retry_engine();
-        }
-        if open_log {
-            let _ = open::that(crate::paths::data_dir().join("lumen.log"));
+        match splash::render(self, root, error.as_deref()) {
+            Some(Act::Retry) => self.retry_engine(),
+            Some(Act::OpenLog) => {
+                let _ = open::that(crate::paths::data_dir().join("lumen.log"));
+            }
+            None => {}
         }
     }
 
@@ -1975,7 +1926,7 @@ impl App {
 
         if self.engine.is_none() {
             self.ensure_engine();
-            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
             self.render_loading(root);
             return;
         }

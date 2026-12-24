@@ -20,6 +20,8 @@ enum Try {
     Songs,
     Playlists,
     Mini,
+    Recap,
+    Care,
     Settings(Section),
 }
 
@@ -40,69 +42,132 @@ struct Release {
 }
 
 /// Da mais nova para a mais antiga.
-const RELEASES: &[Release] = &[Release {
-    version: "2.6.0",
-    main: &[
-        Item {
-            icon: ic::MICROPHONE_STAGE,
-            title: ("Busca com capas e perfil de artista", "Search with covers, and artist profiles"),
-            text: (
-                "Ctrl+K mostra a capa de cada música. Clique num artista para ver tudo dele: mais tocadas, álbuns e participações.",
-                "Ctrl+K shows each song's cover. Click an artist to see everything they have: most played, albums and features.",
-            ),
-            go: Some(Try::Search),
-        },
-        Item {
-            icon: ic::PENCIL_SIMPLE,
-            title: ("Edite de qualquer lugar", "Edit from anywhere"),
-            text: (
-                "Botão direito na capa ou no título, na barra, na tela cheia e na fila. Selecione várias para editar juntas, com desfazer.",
-                "Right-click the cover or title in the bar, full screen or queue. Select several to edit them together, with undo.",
-            ),
-            go: Some(Try::Songs),
-        },
-        Item {
-            icon: ic::PICTURE_IN_PICTURE,
-            title: ("Mini player", "Mini player"),
-            text: (
-                "Uma janela pequena, sempre por cima, com capa, controles e a letra. Abra com Ctrl+M durante uma música.",
-                "A small always-on-top window with the cover, controls and lyrics. Press Ctrl+M while a song plays.",
-            ),
-            go: Some(Try::Mini),
-        },
-        Item {
-            icon: ic::FUNNEL,
-            title: ("Playlists que se atualizam", "Playlists that update themselves"),
-            text: (
-                "Crie playlists por regras, como gênero e ano, ou acompanhe um link do Spotify ou do YouTube e baixe só o que é novo.",
-                "Build playlists from rules such as genre and year, or follow a Spotify or YouTube link and download only what's new.",
-            ),
-            go: Some(Try::Playlists),
-        },
-        Item {
-            icon: ic::ARCHIVE,
-            title: ("Backup e restauração", "Backup and restore"),
-            text: (
-                "Biblioteca, playlists, histórico e configurações num arquivo só, para trocar de computador sem perder nada.",
-                "Library, playlists, history and settings in a single file, so you can switch computers without losing them.",
-            ),
-            go: Some(Try::Settings(Section::System)),
-        },
-    ],
-    more: &[
-        ("Rádio da música: toca as parecidas da sua biblioteca.", "Song radio: plays similar songs from your library."),
-        ("As listas automáticas também aparecem no Início.", "Automatic lists are on Home too."),
-        ("Limpeza de títulos, com prévia do antes e depois.", "Title clean-up, with a before and after preview."),
-        ("Encontra arquivos que mudaram de pasta e junta músicas repetidas.", "Finds files that moved and merges duplicate songs."),
-        ("Abre e exporta playlists .m3u8.", "Opens and exports .m3u8 playlists."),
-        ("Álbuns na ordem das faixas, separados por artista.", "Albums in track order, kept apart by artist."),
-        ("Artistas separados quando a música tem mais de um, com correção de um clique.", "Artists are split when a song has more than one, with one-click fixes."),
-        ("Continuar tocando na bandeja ao fechar a janela (em Configurações, Sistema).", "Keep playing in the tray when the window closes (Settings, System)."),
-        ("Escolha da saída de som (em Configurações, Som).", "Choose the audio output (Settings, Sound)."),
-        ("Timer para parar no fim da música.", "Sleep timer that stops after the current song."),
-        ("Corrigido: músicas que apareciam com duração zero.", "Fixed: songs that showed a zero length."),
-    ],
-}];
+const RELEASES: &[Release] = &[
+    Release {
+        version: "2.7.0",
+        main: &[
+            Item {
+                icon: ic::MICROPHONE_STAGE,
+                title: ("Letras que acompanham a música", "Lyrics that follow the song"),
+                text: (
+                    "Na tela cheia, a letra fica ao lado da capa. Busque a que falta, cole a tradução e salve um trecho como imagem.",
+                    "In full screen, lyrics sit beside the cover. Find missing ones, paste a translation and save a line as a picture.",
+                ),
+                go: Some(Try::Songs),
+            },
+            Item {
+                icon: ic::SMILEY,
+                title: ("Rádio por humor e caminhos", "Mood radio and paths"),
+                text: (
+                    "O app mede ritmo, tom e energia das suas músicas para tocar conforme o momento, ou ir de uma música a outra aos poucos.",
+                    "The app measures the tempo, key and energy of your songs to match the moment, or to move from one song to another little by little.",
+                ),
+                go: Some(Try::Playlists),
+            },
+            Item {
+                icon: ic::SPARKLE,
+                title: ("Sua semana e máquina do tempo", "Your week and time machine"),
+                text: (
+                    "Toda segunda, uma lista nova. E na retrospectiva, volte a um mês e ouça o que mais tocava, ou salve o cartaz de festival.",
+                    "A new list every Monday. And in the recap, go back to a month and hear what you played most, or save the festival poster.",
+                ),
+                go: Some(Try::Recap),
+            },
+            Item {
+                icon: ic::CHECK_SQUARE,
+                title: ("Pendências da biblioteca", "Library to-dos"),
+                text: (
+                    "Veja o que falta e complete capas, álbum, ano, gênero e créditos. Você confere antes, e dá para desfazer.",
+                    "See what is missing and fill in covers, album, year, genre and credits. You check first, and can undo it.",
+                ),
+                go: Some(Try::Care),
+            },
+            Item {
+                icon: ic::DEVICE_MOBILE,
+                title: ("Controle pelo celular", "Control from your phone"),
+                text: (
+                    "Com o Volumen 2.7 no celular, toque, pause e troque a música daqui, pela rede de casa. Ligue em Configurações.",
+                    "With Volumen 2.7 on your phone, play, pause and change the music here over your home network. Turn it on in Settings.",
+                ),
+                go: Some(Try::Settings(Section::Library)),
+            },
+        ],
+        more: &[
+            ("Abertura nova, com o progresso de verdade do que está sendo baixado.", "New opening screen, with real progress for what is being downloaded."),
+            ("Transição sem silêncios entre as músicas.", "Transitions that skip the silence between songs."),
+            ("Ordenar playlists por ritmo e tom.", "Sort playlists by tempo and key."),
+            ("Pastas para organizar as playlists.", "Folders to organise your playlists."),
+            ("Busca por um trecho da letra, no Ctrl+K.", "Search by a line from the lyrics, with Ctrl+K."),
+            ("Ficha da música: créditos, ritmo, tom e qualidade real do arquivo.", "Song details: credits, tempo, key and the file's real quality."),
+            ("Identificar músicas pelo som, com uma chave gratuita do AcoustID.", "Identify songs by sound, with a free AcoustID key."),
+            ("O aleatório evita o que tocou há pouco e separa músicas do mesmo artista.", "Shuffle avoids what just played and keeps songs by the same artist apart."),
+            ("O celular recebe letras, créditos e o som medido ao sincronizar.", "Your phone gets lyrics, credits and the measured sound when it syncs."),
+        ],
+    },
+    Release {
+        version: "2.6.0",
+        main: &[
+            Item {
+                icon: ic::MICROPHONE_STAGE,
+                title: ("Busca com capas e perfil de artista", "Search with covers, and artist profiles"),
+                text: (
+                    "Ctrl+K mostra a capa de cada música. Clique num artista para ver tudo dele: mais tocadas, álbuns e participações.",
+                    "Ctrl+K shows each song's cover. Click an artist to see everything they have: most played, albums and features.",
+                ),
+                go: Some(Try::Search),
+            },
+            Item {
+                icon: ic::PENCIL_SIMPLE,
+                title: ("Edite de qualquer lugar", "Edit from anywhere"),
+                text: (
+                    "Botão direito na capa ou no título, na barra, na tela cheia e na fila. Selecione várias para editar juntas, com desfazer.",
+                    "Right-click the cover or title in the bar, full screen or queue. Select several to edit them together, with undo.",
+                ),
+                go: Some(Try::Songs),
+            },
+            Item {
+                icon: ic::PICTURE_IN_PICTURE,
+                title: ("Mini player", "Mini player"),
+                text: (
+                    "Uma janela pequena, sempre por cima, com capa, controles e a letra. Abra com Ctrl+M durante uma música.",
+                    "A small always-on-top window with the cover, controls and lyrics. Press Ctrl+M while a song plays.",
+                ),
+                go: Some(Try::Mini),
+            },
+            Item {
+                icon: ic::FUNNEL,
+                title: ("Playlists que se atualizam", "Playlists that update themselves"),
+                text: (
+                    "Crie playlists por regras, como gênero e ano, ou acompanhe um link do Spotify ou do YouTube e baixe só o que é novo.",
+                    "Build playlists from rules such as genre and year, or follow a Spotify or YouTube link and download only what's new.",
+                ),
+                go: Some(Try::Playlists),
+            },
+            Item {
+                icon: ic::ARCHIVE,
+                title: ("Backup e restauração", "Backup and restore"),
+                text: (
+                    "Biblioteca, playlists, histórico e configurações num arquivo só, para trocar de computador sem perder nada.",
+                    "Library, playlists, history and settings in a single file, so you can switch computers without losing them.",
+                ),
+                go: Some(Try::Settings(Section::System)),
+            },
+        ],
+        more: &[
+            ("Rádio da música: toca as parecidas da sua biblioteca.", "Song radio: plays similar songs from your library."),
+            ("As listas automáticas também aparecem no Início.", "Automatic lists are on Home too."),
+            ("Limpeza de títulos, com prévia do antes e depois.", "Title clean-up, with a before and after preview."),
+            ("Encontra arquivos que mudaram de pasta e junta músicas repetidas.", "Finds files that moved and merges duplicate songs."),
+            ("Abre e exporta playlists .m3u8.", "Opens and exports .m3u8 playlists."),
+            ("Álbuns na ordem das faixas, separados por artista.", "Albums in track order, kept apart by artist."),
+            ("Artistas separados quando a música tem mais de um, com correção de um clique.", "Artists are split when a song has more than one, with one-click fixes."),
+            ("Continuar tocando na bandeja ao fechar a janela (em Configurações, Sistema).", "Keep playing in the tray when the window closes (Settings, System)."),
+            ("Escolha da saída de som (em Configurações, Som).", "Choose the audio output (Settings, Sound)."),
+            ("Timer para parar no fim da música.", "Sleep timer that stops after the current song."),
+            ("Corrigido: músicas que apareciam com duração zero.", "Fixed: songs that showed a zero length."),
+        ],
+    },
+];
 
 #[derive(Default)]
 pub struct NewsUi {
@@ -245,6 +310,8 @@ fn go(app: &mut App, t: Try) {
         Try::Playlists => app.go(Tab::Playlists),
         Try::Mini if app.music.current().is_some() => app.mini = true,
         Try::Mini => app.go(Tab::Songs),
+        Try::Recap => app.go(Tab::Recap),
+        Try::Care => crate::ui::care_ui::open(app),
         Try::Settings(s) => {
             app.go(Tab::Settings);
             app.settings_section = s;
@@ -289,10 +356,11 @@ mod tests {
 
     #[test]
     fn news_show_once_after_an_update_and_never_on_a_new_install() {
-        assert_eq!(since("", "2.6.0"), [0], "quem vem da 2.5, que não guardava a versão vista");
+        assert_eq!(since("", "2.6.0"), [1], "quem vem da 2.5, que não guardava a versão vista");
+        assert_eq!(since("2.5.0", "2.7.0"), [0, 1], "pulou uma versão");
         assert_eq!(since("2.6.0", "2.6.0"), Vec::<usize>::new());
         assert_eq!(since("2.5.0", "2.5.9"), Vec::<usize>::new(), "nada do futuro");
-        let mut c = Config { onboarded: true, ..Default::default() };
+        let mut c = Config { onboarded: true, seen_version: "2.6.0".into(), ..Default::default() };
         assert_eq!(at_start(&mut c).shown, [0]);
         assert!(at_start(&mut c).shown.is_empty(), "uma vez só");
         let mut c = Config { onboarded: false, ..Default::default() };

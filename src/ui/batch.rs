@@ -147,6 +147,26 @@ pub fn open_clean(app: &mut App, ids: Option<Vec<i64>>) {
     app.batch.clean = Some(rows);
 }
 
+/// Campos a trocar numa música, vindos de fora.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fill {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<String>,
+}
+
+/// Grava os campos dados em cada música, como uma edição em lote que se desfaz.
+pub fn fill(app: &mut App, songs: Vec<(i64, Fill)>) {
+    let work = songs.into_iter().map(|(id, f)| {
+        let Fill { title, artist, album, album_artist, genre, year } = f;
+        Work::Change(id, Box::new(Patch { title, artist, album, album_artist, genre, year, cover: CoverEdit::Keep }))
+    });
+    start(app, work.collect(), None);
+}
+
 fn start(app: &mut App, work: Vec<Work>, undoing: Option<i64>) {
     if work.is_empty() || app.batch.run.is_some() {
         return;

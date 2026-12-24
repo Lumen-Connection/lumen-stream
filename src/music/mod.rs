@@ -5,16 +5,21 @@
 //! banco; a tela relê quando `library::epoch` muda.
 
 pub mod albums;
+pub mod analysis;
 pub mod artists;
 pub mod clip;
 pub mod clip_search;
 pub mod covers;
+pub mod facts;
 pub mod history;
 pub mod import;
+pub mod jobs;
 pub mod legacy;
 pub mod library;
 pub mod lrc;
 pub mod media;
+pub mod mix;
+pub mod online;
 pub mod player;
 pub mod loudness;
 pub mod m3u;
@@ -80,6 +85,16 @@ pub enum Notice {
     ImportFailed(String),
 }
 
+/// A letra de uma música, pronta para mostrar.
+#[derive(Debug, Default, PartialEq)]
+pub struct Sheet {
+    pub lines: Vec<LyricLine>,
+    /// Um verso traduzido por linha, ou nada se não há tradução.
+    pub translation: Vec<String>,
+    /// Veio do LRCLIB, e não do arquivo.
+    pub from_net: bool,
+}
+
 pub struct Music {
     pub lib: Library,
     db_path: PathBuf,
@@ -113,8 +128,23 @@ pub struct Music {
     counted: bool,
     /// Escuta em andamento, para o histórico.
     listening: Option<Listening>,
-    /// A próxima que o player já tem, e com quanto de crossfade.
-    prepared: Option<(i64, u64)>,
+    /// A próxima que o player já tem, e como passar para ela.
+    prepared: Option<(i64, mix::Transition)>,
+    /// O que se mediu de cada música.
+    pub facts: mix::FactsMap,
+    pub folders: Vec<library::Folder>,
+    /// "Sua semana", com a segunda-feira em que foi feita.
+    pub week: Vec<i64>,
+    pub jobs: jobs::Jobs,
+    /// Medir sozinho o que for novo.
+    pub measure_new: bool,
+    looked_at: usize,
+    /// Quantas faltavam medir na última vez que se tentou.
+    tried: usize,
+    /// O aleatório evita o que tocou há pouco e o mesmo artista em seguida.
+    fresh_shuffle: bool,
+    lyric_index: Arc<Mutex<Arc<facts::LyricIndex>>>,
+    lyric_epoch: u64,
     failures: u32,
     saved_at: Instant,
     pub sleep_at: Option<Instant>,
@@ -130,7 +160,7 @@ pub struct Music {
     ingesting: Arc<AtomicBool>,
     ingest_epoch: u64,
     pub import: import::Shared,
-    lyrics: Option<(i64, Arc<Mutex<Option<Vec<LyricLine>>>>)>,
+    lyrics: Option<(i64, Arc<Mutex<Option<Arc<Sheet>>>>)>,
     notices: Arc<Mutex<Vec<Notice>>>,
 }
 
@@ -198,6 +228,16 @@ impl Music {
             counted: true,
             listening: None,
             prepared: None,
+            facts: HashMap::new(),
+            folders: Vec::new(),
+            week: Vec::new(),
+            jobs: Default::default(),
+            measure_new: false,
+            looked_at: 0,
+            tried: 0,
+            fresh_shuffle: true,
+            lyric_index: Arc::default(),
+            lyric_epoch: 0,
             failures: 0,
             saved_at: Instant::now(),
             sleep_at: None,
@@ -320,20 +360,74 @@ impl Music {
         self.lyrics = None;
     }
 
-    /// Letra da música atual: `None` enquanto lê, lista vazia se não há.
-    pub fn lyrics(&mut self) -> Option<Vec<LyricLine>> {
+    /// Letra da música atual: `None` enquanto lê, sem linhas se não há.
+    pub fn sheet(&mut self) -> Option<Arc<Sheet>> {
         let t = self.current()?;
         let (id, path) = (t.id, t.path.clone());
         if self.lyrics.as_ref().is_none_or(|(have, _)| *have != id) {
-            let slot: Arc<Mutex<Option<Vec<LyricLine>>>> = Arc::default();
-            let out = slot.clone();
+            let slot: Arc<Mutex<Option<Arc<Sheet>>>> = Arc::default();
+            let (out, db) = (slot.clone(), self.db_path.clone());
             std::thread::spawn(move || {
-                let lines = scan::read_lyrics(Path::new(&path)).map(|s| scan::parse_lyrics(&s));
-                *out.lock().unwrap() = Some(lines.unwrap_or_default());
+                let own = scan::read_lyrics(Path::new(&path));
+                let kept = Library::open(&db).map(|lib| {
+                    // A busca por trecho acompanha o que mudou no arquivo.
+                    if own.is_some() || Path::new(&path).is_file() {
+                        lib.keep_file_lyrics(id, own.as_deref());
+                    }
+                    lib.stored_lyrics(id)
+                });
+                let kept = kept.unwrap_or_default();
+                let from_net = own.is_none() && kept.origin == "net";
+                let lines = scan::parse_lyrics(&own.unwrap_or(kept.body));
+                let translation = match kept.translation.is_empty() || lines.is_empty() {
+                    true => Vec::new(),
+                    false => facts::align_translation(&lines, &kept.translation),
+                };
+                *out.lock().unwrap() = Some(Arc::new(Sheet { lines, translation, from_net }));
             });
             self.lyrics = Some((id, slot));
         }
         self.lyrics.as_ref()?.1.lock().unwrap().clone()
+    }
+
+    pub fn lyrics(&mut self) -> Option<Vec<LyricLine>> {
+        self.sheet().map(|s| s.lines.clone())
+    }
+
+    /// Letras em que se canta o trecho.
+    pub fn find_in_lyrics(&self, query: &str, max: usize) -> Vec<(i64, LyricLine)> {
+        let index = self.lyric_index.lock().unwrap().clone();
+        index.find(query, max)
+    }
+
+    /// Quem tem letra, no arquivo ou guardada.
+    pub fn with_lyrics(&self) -> std::collections::HashSet<i64> {
+        self.lyric_index.lock().unwrap().ids()
+    }
+
+    /// Liga ou desliga a medida do som.
+    pub fn measure(&mut self, on: bool) {
+        self.measure_new = on;
+        self.tried = 0;
+        if !on {
+            self.jobs.sound.stop();
+        }
+    }
+
+    /// Refaz o índice das letras quando alguma muda.
+    fn index_lyrics(&mut self) {
+        let now = facts::lyrics_epoch();
+        if self.lyric_epoch == now {
+            return;
+        }
+        self.lyric_epoch = now;
+        let (db, out) = (self.db_path.clone(), self.lyric_index.clone());
+        std::thread::spawn(move || {
+            if let Ok(lib) = Library::open(&db) {
+                let index = Arc::new(facts::LyricIndex::build(lib.all_lyrics()));
+                *out.lock().unwrap() = index;
+            }
+        });
     }
 
     pub fn take_notices(&self) -> Vec<Notice> {
@@ -691,6 +785,10 @@ impl Music {
             self.reload();
         }
         self.ingest_if_needed(auto_library, ctx);
+        self.index_lyrics();
+        if let Some(ffmpeg) = ffmpeg {
+            self.look_at_new(ffmpeg, ctx);
+        }
 
         while let Some(e) = self.player.as_ref().and_then(|p| p.next_event()) {
             match e {
@@ -728,6 +826,21 @@ impl Music {
         self.update_next();
     }
 
+    /// Chegou música: olha o arquivo e, se a pessoa quis, mede o som.
+    fn look_at_new(&mut self, ffmpeg: &Path, ctx: &egui::Context) {
+        let unseen = self.tracks.iter().filter(|t| !t.missing && !self.facts.get(&t.id).is_some_and(|f| f.seen)).count();
+        if unseen > 0 && unseen != self.looked_at && self.jobs.look.now().is_none() {
+            // O mesmo tanto depois de olhar são arquivos que não abrem: não insiste.
+            self.looked_at = unseen;
+            self.jobs.look(&self.db_path, ctx);
+        }
+        let left = if self.measure_new && self.jobs.sound.now().is_none() { self.unmeasured() } else { 0 };
+        if left > 0 && left != self.tried {
+            self.tried = left;
+            self.jobs.measure(&self.db_path, ffmpeg.to_path_buf(), ctx);
+        }
+    }
+
     /// Entrega ao player quem vem depois, quando a atual está chegando ao fim.
     /// Conferido a cada quadro: mexer na fila, no aleatório ou na repetição troca
     /// ou desfaz a preparada.
@@ -737,23 +850,28 @@ impl Music {
             return;
         }
         let Some(p) = &self.player else { return };
-        p.set_next(want.and_then(|(id, fade)| Some((id, Path::new(&self.track(id)?.path), fade))));
+        p.set_next(want.and_then(|(id, how)| Some((id, Path::new(&self.track(id)?.path), how))));
         self.prepared = want;
     }
 
-    fn next_to_prepare(&self) -> Option<(i64, u64)> {
+    fn next_to_prepare(&self) -> Option<(i64, mix::Transition)> {
         // Um clipe tem o som dele e termina do jeito dele.
         if self.showing.is_some() || self.resume_at.is_some() || self.sleep_after_track {
             return None;
         }
-        let fade = self.sound.crossfade as u64 * 1000;
-        if !near_end(self.duration_ms(), self.position_ms(), fade) {
-            return None;
-        }
+        let fixed = self.sound.crossfade as u64 * 1000;
+        let plain = mix::Transition { fade_ms: fixed, ..Default::default() };
         let id = self.queue.peek()?;
-        self.track(id).filter(|t| !t.missing)?;
+        let next = self.track(id).filter(|t| !t.missing)?;
+        let now = self.current()?;
         // Repetindo uma só, ela emenda em si mesma sem se misturar.
-        Some((id, if self.queue.current == Some(id) { 0 } else { fade }))
+        let how = match self.queue.current == Some(id) {
+            true => mix::Transition::default(),
+            false if self.sound.smart => mix::transition(now, next, &self.facts, fixed),
+            false => plain,
+        };
+        let end = if how.cut_ms > 0 { how.cut_ms } else { self.duration_ms() };
+        near_end(end, self.position_ms(), how.fade_ms).then_some((id, how))
     }
 
     /// O player emendou a próxima sozinho: a fila e o resto alcançam.
@@ -783,6 +901,63 @@ impl Music {
         if self.media.is_none() {
             self.media = Some(MediaKeys::new(window, ctx));
         }
+    }
+
+    pub fn set_fresh_shuffle(&mut self, on: bool) {
+        self.fresh_shuffle = on;
+        self.refresh_hints();
+    }
+
+    /// O que o aleatório evita. Vale do próximo sorteio em diante.
+    fn refresh_hints(&mut self) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let now = library::now_ms();
+        let hint = |t: &Track| {
+            let artist = self.artists.of(t.id).first().map_or(0, |a| {
+                let mut h = DefaultHasher::new();
+                artists::key(a).hash(&mut h);
+                h.finish() | 1
+            });
+            let hours_ago = if t.last_played_at > 0 { ((now - t.last_played_at).max(0) / 3_600_000) as u32 } else { u32::MAX };
+            (t.id, playqueue::Hint { artist, hours_ago })
+        };
+        let hints = self.fresh_shuffle.then(|| self.tracks.iter().map(hint).collect());
+        self.queue.set_hints(hints);
+    }
+
+    /// "Sua semana": feita na segunda-feira e guardada até a próxima.
+    fn refresh_week(&mut self) {
+        let now = library::now_ms();
+        let monday = smart::monday(now).to_string();
+        let kept = self.lib.meta("week").and_then(|s| s.split_once('|').map(|(d, ids)| (d.to_string(), library::parse_ids(ids))));
+        self.week = match kept {
+            Some((d, ids)) if d == monday && !ids.is_empty() => ids,
+            _ if self.tracks.is_empty() => Vec::new(),
+            _ => {
+                let mut plays: HashMap<i64, i64> = HashMap::new();
+                for p in self.lib.plays_between(now - 35 * 24 * 60 * 60 * 1000, now + 1) {
+                    *plays.entry(p.track).or_default() += p.plays;
+                }
+                let ids = smart::week(&self.tracks, &plays, now);
+                self.lib.set_meta("week", &format!("{monday}|{}", library::join_ids(&ids)));
+                ids
+            }
+        };
+        let index = &self.index;
+        self.week.retain(|id| index.contains_key(id));
+    }
+
+    /// Uma lista automática, pronta para tocar.
+    pub fn smart_ids(&self, s: smart::Smart) -> Vec<i64> {
+        match s {
+            smart::Smart::Week => self.week.clone(),
+            _ => s.ids(&self.tracks, library::now_ms()),
+        }
+    }
+
+    /// Quantas ainda não tiveram o som medido.
+    pub fn unmeasured(&self) -> usize {
+        self.tracks.iter().filter(|t| !t.missing && !self.facts.get(&t.id).is_some_and(|f| f.measured || f.unreadable)).count()
     }
 
     /// Hora de dormir: a próxima fica pronta, parada no começo.
@@ -900,6 +1075,10 @@ impl Music {
         let ids = |r: &rules::RulePlaylist| (r.id, r.set.ids(&self.tracks, &self.artists, now));
         self.rule_ids = self.rule_lists.iter().map(ids).collect();
         self.members = self.lib.memberships();
+        self.facts = self.lib.facts();
+        self.folders = self.lib.folders();
+        self.refresh_week();
+        self.refresh_hints();
         self.clips = self.lib.clips();
         self.kept_clips = self.lib.clip_uses().into_iter().filter(|u| u.3).map(|u| u.0).collect();
         let index = &self.index;

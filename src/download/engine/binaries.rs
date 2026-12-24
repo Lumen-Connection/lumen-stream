@@ -52,6 +52,37 @@ fn deno_asset() -> Option<&'static str> {
     }
 }
 
+/// O que a abertura está baixando agora.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setup {
+    pub name: &'static str,
+    /// Quantos já foram e quantos são ao todo.
+    pub done: usize,
+    pub of: usize,
+    pub got: u64,
+    /// Zero enquanto o servidor não diz o tamanho.
+    pub total: u64,
+}
+
+impl Setup {
+    /// Quanto do trabalho todo já foi, de 0 a 1.
+    pub fn fraction(&self) -> f32 {
+        let part = if self.total > 0 { (self.got as f32 / self.total as f32).min(1.0) } else { 0.0 };
+        (self.done as f32 + part) / self.of.max(1) as f32
+    }
+}
+
+static SETUP: std::sync::Mutex<Option<Setup>> = std::sync::Mutex::new(None);
+
+/// `None` quando não há nada a baixar.
+pub fn setup() -> Option<Setup> {
+    SETUP.lock().unwrap().clone()
+}
+
+fn set_setup(s: Option<Setup>) {
+    *SETUP.lock().unwrap() = s;
+}
+
 fn client() -> Res<reqwest::Client> {
     Ok(reqwest::Client::builder()
         // A API do GitHub recusa pedidos sem User-Agent.
@@ -65,8 +96,17 @@ async fn get_text(url: &str) -> Res<String> {
 }
 
 async fn get_bytes(url: &str) -> Res<Vec<u8>> {
-    let resp = client()?.get(url).send().await?.error_for_status()?;
-    Ok(resp.bytes().await?.to_vec())
+    let mut resp = client()?.get(url).send().await?.error_for_status()?;
+    let total = resp.content_length().unwrap_or(0);
+    let mut out = Vec::with_capacity(total as usize);
+    while let Some(part) = resp.chunk().await? {
+        out.extend_from_slice(&part);
+        // Só anota quando a abertura está esperando por isto.
+        if let Some(s) = SETUP.lock().unwrap().as_mut() {
+            (s.got, s.total) = (out.len() as u64, total);
+        }
+    }
+    Ok(out)
 }
 
 fn ensure_hash(bytes: &[u8], expected: &str, name: &str) -> Result<(), String> {
@@ -206,17 +246,25 @@ async fn install_ffmpeg(libs: &Path) -> Res<()> {
 
 /// Garante yt-dlp e ffmpeg em `libs/`, baixando só o que faltar.
 pub(super) async fn ensure_core(libs: &Path) -> Res<PathBuf> {
-    let libs_buf = libs.to_path_buf();
-    if !is_usable(&binary_path(&libs_buf, "yt-dlp")) {
-        crate::applog::info("baixando yt-dlp");
-        update_ytdlp(libs).await?;
+    let res = install_missing(libs).await;
+    set_setup(None);
+    res?;
+    Ok(binary_path(&libs.to_path_buf(), "ffmpeg"))
+}
+
+async fn install_missing(libs: &Path) -> Res<()> {
+    let mut missing = vec!["yt-dlp", "ffmpeg"];
+    missing.retain(|name| !is_usable(&binary_path(&libs.to_path_buf(), name)));
+    for (done, name) in missing.iter().copied().enumerate() {
+        crate::applog::info(&format!("baixando {name}"));
+        set_setup(Some(Setup { name, done, of: missing.len(), got: 0, total: 0 }));
+        if name == "ffmpeg" {
+            install_ffmpeg(libs).await?;
+        } else {
+            update_ytdlp(libs).await?;
+        }
     }
-    let ffmpeg = binary_path(&libs_buf, "ffmpeg");
-    if !is_usable(&ffmpeg) {
-        crate::applog::info("baixando ffmpeg");
-        install_ffmpeg(libs).await?;
-    }
-    Ok(ffmpeg)
+    Ok(())
 }
 
 /// Garante o Deno, usado pelo yt-dlp nos desafios em JavaScript do YouTube.
@@ -294,6 +342,15 @@ mod tests {
         assert!(!is_usable(&f));
         // O executável dos próprios testes é, por definição, válido.
         assert!(is_usable(&std::env::current_exe().unwrap()));
+    }
+
+    #[test]
+    fn setup_progress_adds_up_over_every_download() {
+        let s = |done, got, total| Setup { name: "ffmpeg", done, of: 2, got, total }.fraction();
+        assert_eq!(s(0, 0, 0), 0.0, "sem tamanho ainda");
+        assert_eq!(s(0, 50, 100), 0.25);
+        assert_eq!(s(1, 0, 100), 0.5);
+        assert_eq!(s(1, 200, 100), 1.0, "nunca passa do fim");
     }
 
     #[test]

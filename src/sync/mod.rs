@@ -6,6 +6,7 @@
 
 mod http;
 mod merge;
+pub mod remote;
 
 use std::net::{IpAddr, Ipv4Addr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -38,11 +39,15 @@ struct Shared {
     pin: Mutex<PinGuard>,
     /// Nomes dos aparelhos recém-pareados, para a tela avisar.
     paired: Mutex<Vec<String>>,
-    wake: Box<dyn Fn() + Send + Sync>,
+    /// O histórico de escuta pode ir para o celular.
+    history: AtomicBool,
+    remote: Arc<remote::Remote>,
+    /// Acorda a tela; `true` = a biblioteca ou os aparelhos mudaram.
+    wake: Box<dyn Fn(bool) + Send + Sync>,
 }
 
 impl SyncServer {
-    pub fn start(db: &Path, wake: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+    pub fn start(db: &Path, wake: impl Fn(bool) + Send + Sync + 'static) -> Result<Self, String> {
         Self::bind(db, Ipv4Addr::UNSPECIFIED.into(), HTTP_PORT, true, Box::new(wake))
     }
 
@@ -51,7 +56,7 @@ impl SyncServer {
         addr: IpAddr,
         port: u16,
         discoverable: bool,
-        wake: Box<dyn Fn() + Send + Sync>,
+        wake: Box<dyn Fn(bool) + Send + Sync>,
     ) -> Result<Self, String> {
         let lib = Library::open(db).map_err(|e| e.to_string())?;
         let listener = TcpListener::bind((addr, port)).map_err(|e| e.to_string())?;
@@ -62,6 +67,8 @@ impl SyncServer {
             server_id: server_id(&lib),
             pin: Mutex::default(),
             paired: Mutex::default(),
+            history: AtomicBool::new(false),
+            remote: Arc::default(),
             wake,
         });
         let stop = Arc::new(AtomicBool::new(false));
@@ -80,6 +87,14 @@ impl SyncServer {
             }
         }
         Ok(SyncServer { stop, shared, port })
+    }
+
+    pub fn remote(&self) -> Arc<remote::Remote> {
+        self.shared.remote.clone()
+    }
+
+    pub fn share_history(&self, on: bool) {
+        self.shared.history.store(on, Ordering::Relaxed);
     }
 
     /// Gera um PIN novo, válido para um pareamento.
@@ -254,7 +269,7 @@ impl Shared {
                     return Response::error(400, "bad_json");
                 };
                 let done = merge::apply_push(&lib, &device, &push);
-                (self.wake)();
+                (self.wake)(true);
                 match done {
                     Ok(v) => Response::json(&v),
                     Err(e) => {
@@ -264,6 +279,33 @@ impl Shared {
                 }
             }
             "/v1/push" => Response::error(400, "bad_method"),
+            "/v1/extras" => {
+                let history = self.history.load(Ordering::Relaxed);
+                match merge::extras(&lib, &device, history, r.header("x-lumen-rev")) {
+                    Ok(v) => Response::json(&v),
+                    Err(_) => Response::error(500, "db"),
+                }
+            }
+            "/v1/player" if !self.remote.on.load(Ordering::Relaxed) => Response::error(403, "remote_off"),
+            "/v1/player" if post => {
+                let cmd = serde_json::from_slice::<Value>(&r.body).ok().and_then(|v| remote::parse(&v));
+                let Some(cmd) = cmd else { return Response::error(400, "bad_command") };
+                self.remote.push(cmd);
+                (self.wake)(false);
+                Response::json(&json!({ "ok": true }))
+            }
+            "/v1/player" => match self.remote.read(|| (self.wake)(false)) {
+                Some(v) => Response::json(&v),
+                None => Response::error(503, "busy"),
+            },
+            path if id_in(path, "/v1/tracks/", "/cover").is_some() => {
+                let id = id_in(path, "/v1/tracks/", "/cover").unwrap_or_default();
+                let art = merge::track_file(&lib, id).map(crate::music::covers::Art::Track);
+                match art.and_then(|a| crate::music::covers::read_art(&a)) {
+                    Some(bytes) => Response { body: http::Body::Bytes(bytes), content_type: "image/*", ..Response::json(&json!({})) },
+                    None => Response::error(404, "no_cover"),
+                }
+            }
             path => match (id_in(path, "/v1/tracks/", "/file"), id_in(path, "/v1/playlists/", "/cover")) {
                 (Some(id), _) => track_file(&lib, id),
                 (_, Some(id)) => match merge::playlist_cover(&lib, id) {
@@ -285,7 +327,7 @@ impl Shared {
             return Response::error(400, "missing_device_id");
         }
         let ok = self.pin.lock().unwrap().verify(&pin);
-        (self.wake)();
+        (self.wake)(true);
         if !ok {
             return Response::error(403, "bad_pin");
         }
@@ -373,7 +415,7 @@ mod tests {
         let (id, _) =
             lib.add_track(&NewTrack { title: "A".into(), path, ..Default::default() }).unwrap();
         let server =
-            SyncServer::bind(&db, Ipv4Addr::LOCALHOST.into(), 0, false, Box::new(|| {})).unwrap();
+            SyncServer::bind(&db, Ipv4Addr::LOCALHOST.into(), 0, false, Box::new(|_| {})).unwrap();
         let url = |p: &str| format!("http://127.0.0.1:{}{p}", server.port);
         let http = reqwest::Client::new();
         let status = |r: reqwest::Response| r.status().as_u16();
@@ -404,6 +446,16 @@ mod tests {
         assert_eq!(full.text().await.unwrap(), "0123456789");
         let part = get(file).header("Range", "bytes=7-").send().await.unwrap();
         assert_eq!((part.status().as_u16(), part.text().await.unwrap().as_str()), (206, "789"));
+
+        // Controle remoto: só com a opção ligada, e o comando espera a tela.
+        let player = || http.post(url("/v1/player")).header("X-Lumen-Token", token).json(&json!({"cmd":"next"})).send();
+        assert_eq!(status(player().await.unwrap()), 403);
+        server.remote().on.store(true, Ordering::Relaxed);
+        assert_eq!(status(player().await.unwrap()), 200);
+        assert_eq!(status(http.post(url("/v1/player")).send().await.unwrap()), 401, "sem parear, nada");
+        let extras: Value = get("/v1/extras".into()).send().await.unwrap().json().await.unwrap();
+        assert!(extras["plays"].is_null(), "o histórico só vai com permissão");
+        assert_eq!(status(get(format!("/v1/tracks/{id}/cover")).send().await.unwrap()), 404);
 
         let push = http
             .post(url("/v1/push"))
