@@ -21,10 +21,6 @@ fn wheel(key: &str) -> Option<(i32, bool)> {
     (1..=12).contains(&n).then_some((n, minor))
 }
 
-pub fn valid_key(key: &str) -> bool {
-    wheel(key).is_some()
-}
-
 /// Quão longe dois tons estão: 0 é o mesmo, 1 combina, 6 é o mais distante.
 pub fn key_distance(a: &str, b: &str) -> Option<i32> {
     let ((a, x), (b, y)) = (wheel(a)?, wheel(b)?);
@@ -284,7 +280,7 @@ mod tests {
         assert_eq!((key_name("11B", true), key_name("5A", false)), ("Lá maior".into(), "C minor".into()));
         assert_eq!((key_distance("12A", "1A"), key_distance("8A", "8B"), key_distance("8A", "2A")), (Some(1), Some(1), Some(6)));
         assert_eq!(key_distance("", "2A"), None);
-        assert!(!valid_key("13A") && !valid_key("A") && valid_key("1B"));
+        assert!(wheel("13A").is_none() && wheel("A").is_none() && wheel("1B").is_some());
     }
 
     #[test]

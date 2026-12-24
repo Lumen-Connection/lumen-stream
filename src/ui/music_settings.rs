@@ -88,7 +88,7 @@ pub fn knowledge_card(app: &mut App, ui: &mut Ui) {
         }
         note(ui, tr(p, "Só quando você pede. Envia nome da música e artista; você confere antes de gravar.", "Only when you ask. Sends song name and artist; you check before saving."));
         ui.horizontal_wrapped(|ui| {
-            let l = ui.label(tr(p, "Chave do AcoustID", "AcoustID key"));
+            let l = crate::ui::widgets::row_label(ui, tr(p, "Chave do AcoustID", "AcoustID key"));
             let field = egui::TextEdit::singleline(&mut app.config.acoustid_key).desired_width(180.0).margin(egui::vec2(10.0, 7.0));
             if ui.add(field).labelled_by(l.id).lost_focus() {
                 app.config.save();
@@ -96,7 +96,8 @@ pub fn knowledge_card(app: &mut App, ui: &mut Ui) {
             ui.hyperlink_to(tr(p, "Criar uma, grátis", "Create one, free"), "https://acoustid.org/new-application");
         });
         note(ui, tr(p, "Permite reconhecer uma música sem nome pelo som.", "Lets the app recognize an unnamed song by its sound."));
-        if ui.add(theme::ghost_button(tr(p, "Ver pendências", "See to-dos"))).clicked() {
+        // Na horizontal, senão o botão estica até a borda do cartão.
+        if ui.horizontal(|ui| ui.add(theme::ghost_button(tr(p, "Ver pendências", "See to-dos"))).clicked()).inner {
             crate::ui::care_ui::open(app);
         }
     });

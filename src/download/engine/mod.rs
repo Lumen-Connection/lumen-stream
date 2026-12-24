@@ -23,6 +23,7 @@ mod whisper;
 mod ytdlp_util;
 
 pub use audio_tags::{AudioTags, CoverEdit, ape_cover, cover_jpeg, frame_cover, read_audio_tags, write_audio_tags};
+pub use binaries::{Setup, setup};
 pub use fs_utils::{cleanup_partials, cleanup_temp_dir, part_bytes};
 pub use media::image_batch_summary;
 pub use models::{

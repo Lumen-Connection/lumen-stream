@@ -184,7 +184,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
 
 fn sound(ui: &mut Ui, s: &mut Sheet, f: &Facts, p: bool) {
     ui.horizontal_wrapped(|ui| {
-        let l = ui.label("BPM");
+        let l = crate::ui::widgets::row_label(ui, "BPM");
         ui.add(egui::TextEdit::singleline(&mut s.bpm).desired_width(48.0).margin(vec2(8.0, 6.0))).labelled_by(l.id);
         let twice = |ui: &mut Ui, label: &str, by: f32, s: &mut Sheet| {
             if let Ok(n) = s.bpm.trim().parse::<f32>() {
@@ -196,7 +196,7 @@ fn sound(ui: &mut Ui, s: &mut Sheet, f: &Facts, p: bool) {
         twice(ui, "÷2", 0.5, s);
         twice(ui, "×2", 2.0, s);
         ui.add_space(10.0);
-        ui.label(tr(p, "Tom", "Key"));
+        crate::ui::widgets::row_label(ui, tr(p, "Tom", "Key"));
         let shown = |k: &str| if k.is_empty() { "?".to_string() } else { format!("{} ({k})", mix::key_name(k, p)) };
         egui::ComboBox::from_id_salt("tom").width(150.0).selected_text(shown(&s.key)).show_ui(ui, |ui| {
             for n in 1..=12 {

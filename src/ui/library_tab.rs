@@ -215,6 +215,8 @@ fn folders(app: &mut App, ui: &mut Ui) {
     for f in app.music.folders.clone() {
         let cards: Vec<_> = app.music.playlists.iter().filter(|x| x.folder == f.id).map(|x| x.id).collect();
         ui.horizontal(|ui| {
+            // A altura do botão "…" desde o começo: sem ela o nome fica mais alto que ele.
+            ui.set_min_height(34.0);
             let caret = if f.closed { ic::CARET_RIGHT } else { ic::CARET_DOWN };
             let label = format!("{caret}  {}  {}", ic::FOLDER, f.name);
             let text = RichText::new(label).font(theme::bold_id(15.0)).color(theme::text());

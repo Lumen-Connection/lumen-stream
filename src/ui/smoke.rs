@@ -153,6 +153,28 @@ fn has(texts: &[(String, Rect)], s: &str) -> bool {
 }
 
 #[test]
+fn opening_shows_the_error_and_fits_the_smallest_window() {
+    let mut h = Harness::new();
+    *h.app.engine_error.lock().unwrap() = Some("sem rede ".repeat(40));
+    for size in [vec2(1280.0, 800.0), vec2(700.0, 450.0)] {
+        for _ in 0..3 {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+            let app = &mut h.app;
+            let out = h.ctx.run_ui(input, |ui| app.render_loading(ui));
+            let mut texts = Vec::new();
+            for s in &out.shapes {
+                collect(&s.shape, s.clip_rect, &mut texts);
+            }
+            out.drop_without_applying_deltas();
+            assert!(has(&texts, "Tentar de novo") && has(&texts, "Abrir o log"));
+            for (t, r) in &texts {
+                assert!(r.max.x <= size.x && r.max.y <= size.y, "“{t}” sai da janela ({r:?})");
+            }
+        }
+    }
+}
+
+#[test]
 fn every_screen_draws_and_the_main_flows_work() {
     let mut h = Harness::new();
 
@@ -1098,12 +1120,12 @@ fn the_news_fit_and_lead_to_each_screen() {
         }
         assert!(h.find("Conhecer a Lumen Connection").y < size.y);
     }
-    assert!(!has(&h.frame(vec![]), "Rádio da música"));
+    assert!(!has(&h.frame(vec![]), "Pastas para organizar"));
     let at = h.find_exact("Ver tudo");
     h.click(at, PointerButton::Primary);
     h.size = vec2(1280.0, 1400.0);
     h.frame(vec![]);
-    assert!(has(&h.frame(vec![]), "Rádio da música"));
+    assert!(has(&h.frame(vec![]), "Pastas para organizar"));
     let at = h.find_exact("Começar a usar");
     h.click(at, PointerButton::Primary);
     assert!(!has(&h.frame(vec![]), "Experimentar"));
@@ -1291,6 +1313,17 @@ fn moods_paths_and_sorting_use_the_measured_sound() {
     let ids = h.app.lib.new_playlist.take().expect("pede o nome").1;
     assert_eq!((ids.first(), ids.last(), ids.len()), (Some(&from), Some(&to), 10));
     h.app.lib.discover.path = None;
+
+    // Biblioteca pequena e toda medida: não pede para medir de novo.
+    h.app.music.lib.conn.execute("UPDATE tracks SET missing = 1 WHERE id NOT IN (SELECT id FROM tracks LIMIT 4)", []).unwrap();
+    crate::music::library::bump();
+    h.frame(vec![]);
+    h.app.lib.discover.mood = Some(MoodSet::of(Mood::Calm));
+    h.frame(vec![]);
+    assert!(!has(&h.frame(vec![]), "Medir a biblioteca"));
+    h.app.lib.discover.mood = None;
+    h.app.music.lib.conn.execute("UPDATE tracks SET missing = 0", []).unwrap();
+    crate::music::library::bump();
 }
 
 #[test]

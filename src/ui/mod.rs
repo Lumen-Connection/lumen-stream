@@ -21,6 +21,7 @@ pub mod palettes;
 pub mod queue_tab;
 pub mod recap_tab;
 pub mod settings_tab;
+pub mod splash;
 pub mod stats_tab;
 pub mod theme;
 pub mod titlebar;

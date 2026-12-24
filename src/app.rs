@@ -130,7 +130,7 @@ pub struct App {
     /// Erro da inicialização do motor (download do yt-dlp/ffmpeg). Sem isso a
     /// tela de carregamento ficava para sempre quando, p.ex., não há internet
     /// no primeiro uso — o erro ia para o stderr, invisível num app de janela.
-    engine_error: Arc<Mutex<Option<String>>>,
+    pub(crate) engine_error: Arc<Mutex<Option<String>>>,
     /// Estado do autoatualizador do próprio app (ver crate::updater).
     pub app_update: Arc<Mutex<crate::updater::UpdateState>>,
     /// Aviso de nova versão fechado nesta sessão (volta na próxima abertura).
@@ -1875,82 +1875,15 @@ impl App {
         self.engine_spawned.store(false, Ordering::Relaxed);
     }
 
-    fn render_loading(&mut self, root: &mut egui::Ui) {
-        use crate::ui::theme;
-        let s = crate::ui::i18n::s(self.config.lang);
-        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
+    pub(crate) fn render_loading(&mut self, root: &mut egui::Ui) {
+        use crate::ui::splash::{self, Act};
         let error = self.engine_error.lock().unwrap().clone();
-        let mut retry = false;
-        let mut open_log = false;
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::bg_app()))
-            .show(root, |ui: &mut egui::Ui| {
-                crate::ui::titlebar::strip(ui, None);
-                crate::ui::titlebar::chrome(ui.ctx(), pt);
-                ui.add_space(ui.available_height() * 0.38);
-                ui.vertical_centered(|ui: &mut egui::Ui| {
-                    ui.label(
-                        egui::RichText::new("◆ Lumen")
-                            .size(34.0)
-                            .family(crate::ui::theme::bold())
-                            .color(theme::accent()),
-                    );
-                    ui.add_space(6.0);
-                    if let Some(err) = &error {
-                        ui.label(
-                            egui::RichText::new(if pt {
-                                "Não foi possível preparar o motor de download"
-                            } else {
-                                "Couldn't set up the download engine"
-                            })
-                            .size(15.0)
-                            .color(theme::text()),
-                        );
-                        ui.label(
-                            egui::RichText::new(if pt {
-                                "Na primeira execução o app baixa o yt-dlp e o ffmpeg. Confira a conexão com a internet e tente de novo."
-                            } else {
-                                "On first run the app downloads yt-dlp and ffmpeg. Check your internet connection and try again."
-                            })
-                            .size(13.0)
-                            .color(theme::text_muted()),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new(err).size(12.0).color(theme::text_muted()));
-                        ui.add_space(14.0);
-                        if ui
-                            .add(theme::accent_button(if pt { "Tentar de novo" } else { "Try again" }))
-                            .clicked()
-                        {
-                            retry = true;
-                        }
-                        if ui
-                            .add(theme::ghost_button(if pt { "Abrir log" } else { "Open log" }))
-                            .clicked()
-                        {
-                            open_log = true;
-                        }
-                    } else {
-                        ui.label(
-                            egui::RichText::new(s.loading_engine)
-                                .size(15.0)
-                                .color(theme::text()),
-                        );
-                        ui.label(
-                            egui::RichText::new(s.loading_engine_sub)
-                                .size(13.0)
-                                .color(theme::text_muted()),
-                        );
-                        ui.add_space(16.0);
-                        ui.add(egui::Spinner::new().color(theme::accent()).size(28.0));
-                    }
-                });
-            });
-        if retry {
-            self.retry_engine();
-        }
-        if open_log {
-            let _ = open::that(crate::paths::data_dir().join("lumen.log"));
+        match splash::render(self, root, error.as_deref()) {
+            Some(Act::Retry) => self.retry_engine(),
+            Some(Act::OpenLog) => {
+                let _ = open::that(crate::paths::data_dir().join("lumen.log"));
+            }
+            None => {}
         }
     }
 
@@ -1993,7 +1926,7 @@ impl App {
 
         if self.engine.is_none() {
             self.ensure_engine();
-            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
             self.render_loading(root);
             return;
         }

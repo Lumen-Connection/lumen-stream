@@ -171,7 +171,11 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
     theme::page_header(
         ui,
         tr(p, "Retrospectiva", "Recap"),
-        tr(p, "O que você ouviu, guardado só neste computador.", "What you listened to, kept on this computer only."),
+        if app.config.sync_history {
+            tr(p, "O que você ouviu, neste computador e no celular pareado.", "What you listened to, on this computer and your paired phone.")
+        } else {
+            tr(p, "O que você ouviu, guardado só neste computador.", "What you listened to, kept on this computer only.")
+        },
     );
     ui.add_space(12.0);
     let now = Period::month_of(now_ms());

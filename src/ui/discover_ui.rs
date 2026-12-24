@@ -43,8 +43,11 @@ fn pt(app: &App) -> bool {
     app.config.lang == Lang::Pt
 }
 
-fn measured(app: &App) -> usize {
-    app.music.tracks.iter().filter(|t| !t.missing && app.music.facts.get(&t.id).is_some_and(|f| f.measured)).count()
+/// Há músicas medidas que bastem. Numa biblioteca pequena, bastam todas.
+fn ready(app: &App) -> bool {
+    let here = || app.music.tracks.iter().filter(|t| !t.missing);
+    let measured = here().filter(|t| app.music.facts.get(&t.id).is_some_and(|f| f.measured)).count();
+    measured > 0 && measured >= ENOUGH.min(here().count())
 }
 
 pub fn mood_name(m: Mood, p: bool) -> &'static str {
@@ -69,7 +72,7 @@ fn mood_icon(m: Mood) -> &'static str {
 pub fn mood_row(app: &mut App, ui: &mut Ui) {
     let p = pt(app);
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(tr(p, "Rádio por humor", "Mood radio")).color(theme::text_muted()));
+        crate::ui::widgets::row_label(ui, RichText::new(tr(p, "Rádio por humor", "Mood radio")).color(theme::text_muted()));
         for m in Mood::ALL {
             if ui.add(theme::ghost_button(&format!("{}  {}", mood_icon(m), mood_name(m, p)))).clicked() {
                 app.lib.discover.mood = Some(MoodSet::of(m));
@@ -110,7 +113,7 @@ fn needs_measuring(app: &App, ui: &mut Ui, p: bool) -> bool {
 fn mood_dialog(app: &mut App, ctx: &egui::Context) {
     let Some(mut set) = app.lib.discover.mood.take() else { return };
     let p = pt(app);
-    let ready = measured(app) >= ENOUGH;
+    let ready = ready(app);
     let mut measure = false;
     let (out, close) = dialog(ctx, "humor", 420.0, |ui| {
         ui.label(theme::title(format!("{}: {}", tr(p, "Rádio", "Radio"), mood_name(set.mood, p)), 19.0));
@@ -157,7 +160,7 @@ fn path_dialog(app: &mut App, ctx: &egui::Context) {
         app.music.facts.get(&id).is_some_and(|f| f.measured && app.music.track(id).is_some_and(|t| mix::bpm_of(t, Some(f)) > 0.0))
     };
     let title = |app: &App, id: i64| app.music.track(id).map(|t| t.title.clone()).unwrap_or_default();
-    let ready = known(app, u.from) && measured(app) >= ENOUGH;
+    let ready = known(app, u.from) && ready(app);
     let mut measure = false;
     let (out, close) = dialog(ctx, "caminho", 480.0, |ui| {
         ui.label(theme::title(tr(p, "Caminho entre duas músicas", "Path between two songs"), 19.0));
