@@ -1,6 +1,7 @@
 use crate::app::{App, MediaType};
 use crate::db::database::HistoryEntry;
 use crate::ui::theme;
+use crate::ui::widgets::row_label;
 
 pub fn render(
     app: &mut App,
@@ -28,7 +29,8 @@ pub fn render(
     }
     ui.horizontal_wrapped(|ui| {
         if !narrow {
-            ui.label(
+            row_label(
+                ui,
                 egui::RichText::new(title)
                     .color(theme::text())
                     .size(18.0)
@@ -78,11 +80,16 @@ pub fn render(
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
+                    row_label(
+                        ui,
                         egui::RichText::new(format!(
                             "{} {}",
                             app.selected.len(),
-                            if pt { "selecionado(s)" } else { "selected" }
+                            match (pt, app.selected.len()) {
+                                (true, 1) => "selecionado",
+                                (true, _) => "selecionados",
+                                _ => "selected",
+                            }
                         ))
                         .color(theme::accent_text())
                         .family(theme::bold()),
@@ -185,6 +192,7 @@ pub fn render(
 
     if filtered.is_empty() {
         theme::card_frame().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(egui::RichText::new(s.hist_empty).color(theme::text_faint()));
         });
     } else if app.config.history_grid {
@@ -286,7 +294,7 @@ pub fn render(
                                             );
                                             ui.horizontal(|ui| {
                                                 ui.label(
-                                                    egui::RichText::new(&entry.created_at)
+                                                    egui::RichText::new(crate::ui::widgets::when(&entry.created_at, pt))
                                                         .color(theme::text_faint())
                                                         .size(12.0),
                                                 );
@@ -527,7 +535,7 @@ pub fn render(
                                         egui::Layout::left_to_right(egui::Align::Center),
                                         |ui| {
                                             ui.set_min_width(date_w);
-                                            ui.label(egui::RichText::new(&entry.created_at).color(theme::text_muted()));
+                                            ui.label(egui::RichText::new(crate::ui::widgets::when(&entry.created_at, pt)).color(theme::text_muted()));
                                         },
                                     );
                                     // Ações no canto direito (right-to-left: ⋮ é o último).

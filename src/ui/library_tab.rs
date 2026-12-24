@@ -1104,13 +1104,13 @@ pub fn track_rows(app: &mut App, ui: &mut Ui, ids: &[i64], name: &str, playlist:
         if is_current && !hot {
             widgets::equalizer(ui, num, theme::accent_text(), playing);
         } else {
-            let (text, font) = if hot {
+            let color = theme::text_muted();
+            if hot {
                 let icon = if is_current && playing { ic::PAUSE } else { ic::PLAY };
-                (icon.to_string(), FontId::new(16.0, theme::fill_family()))
+                theme::paint_icon(&painter, num, icon, FontId::new(16.0, theme::fill_family()), color);
             } else {
-                ((i + 1).to_string(), FontId::proportional(13.0))
-            };
-            painter.text(num, Align2::CENTER_CENTER, text, font, theme::text_muted());
+                painter.text(num, Align2::CENTER_CENTER, i + 1, FontId::proportional(13.0), color);
+            }
         }
         let play_at = Rect::from_center_size(num, Vec2::splat(36.0));
         if ui.interact(play_at, row.id.with("tocar"), Sense::click()).clicked() {
@@ -1126,7 +1126,7 @@ pub fn track_rows(app: &mut App, ui: &mut Ui, ids: &[i64], name: &str, playlist:
         let more_at = Rect::from_center_size(pos2(x, cy), Vec2::splat(32.0));
         let more = ui.interact(more_at, row.id.with("mais"), Sense::click());
         if hot || more.hovered() {
-            painter.text(more_at.center(), Align2::CENTER_CENTER, ic::DOTS_THREE, FontId::proportional(20.0), theme::text_muted());
+            theme::paint_icon(&painter, more_at.center(), ic::DOTS_THREE, FontId::proportional(20.0), theme::text_muted());
         }
         x -= 26.0;
         if wide {
@@ -1139,7 +1139,7 @@ pub fn track_rows(app: &mut App, ui: &mut Ui, ids: &[i64], name: &str, playlist:
         if t.liked || hot {
             let family = if t.liked { theme::fill_family() } else { egui::FontFamily::Proportional };
             let color = if t.liked { theme::accent_text() } else { theme::text_muted() };
-            painter.text(like_at.center(), Align2::CENTER_CENTER, ic::HEART, FontId::new(17.0, family), color);
+            theme::paint_icon(&painter, like_at.center(), ic::HEART, FontId::new(17.0, family), color);
         }
         if like.on_hover_text(tr(p, "Curtir", "Like")).clicked() {
             act = Some(Act::Like(t.id));

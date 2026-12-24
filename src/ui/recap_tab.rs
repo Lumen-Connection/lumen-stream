@@ -795,20 +795,29 @@ pub fn home_banner(app: &mut App, ui: &mut Ui, p: bool) {
     let [(plays, plays_word), (songs, songs_word), _] = counts(recap, p);
     let summary = format!("{} · {plays} {plays_word} · {songs} {songs_word}", listened(recap.ms));
     ui.add_space(14.0);
-    theme::card_frame().show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.set_max_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            // A linha nasce da altura do botão, para o texto ficar centrado com ele.
-            ui.set_row_height(ui.spacing().interact_size.y.max(34.0));
-            ui.label(RichText::new(heading).font(theme::bold_id(15.0)));
-            ui.label(RichText::new(summary).color(theme::text_muted()));
-            if ui.add(theme::ghost_button(tr(p, "Abrir", "Open"))).clicked() {
-                app.go(Tab::Recap);
-                app.recap.period = (period != now).then_some(period);
-            }
+    let card = theme::click_card(ui, &heading, |ui| {
+        let w = ui.available_width();
+        ui.set_min_width(w);
+        ui.set_max_width(w);
+        ui.horizontal(|ui| {
+            // O texto quebra antes da seta em vez de passar por baixo dela.
+            // Num texto só, os dois pedaços dividem a mesma linha de base.
+            let mut line = egui::text::LayoutJob::default();
+            let part = |font, color| egui::TextFormat { font_id: font, color, valign: Align::Center, ..Default::default() };
+            line.append(&heading, 0.0, part(theme::bold_id(15.0), theme::text()));
+            line.append(&summary, 10.0, part(FontId::proportional(13.0), theme::text_muted()));
+            line.wrap.max_width = w - 32.0;
+            let line = ui.painter().layout_job(line);
+            ui.add(egui::Label::new(line).selectable(false));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(ic::CARET_RIGHT).size(18.0).color(theme::text_muted()));
+            });
         });
     });
+    if card.clicked() {
+        app.go(Tab::Recap);
+        app.recap.period = (period != now).then_some(period);
+    }
 }
 
 #[cfg(test)]

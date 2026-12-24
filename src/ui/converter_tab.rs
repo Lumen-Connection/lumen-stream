@@ -25,7 +25,9 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 .family(theme::bold()),
         );
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        // A linha já nasce com a altura do botão, para o texto ficar no meio dele.
+        let row = egui::vec2(ui.available_width(), 40.0);
+        ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.label(
                 egui::RichText::new(s.conv_pick_hint)
                     .color(theme::text_faint())
@@ -434,13 +436,9 @@ fn song_transcript_card(app: &mut App, ui: &mut egui::Ui) {
             .map(|t| (t.title.clone(), t.artist.clone(), t.path.clone()))
             .collect();
         for (title, artist, path) in found {
-            ui.horizontal(|ui| {
-                if ui.add(theme::ghost_button(say("Transcrever", "Transcribe"))).clicked() {
-                    chosen = Some(path);
-                }
-                let line = if artist.is_empty() { title } else { format!("{title} · {artist}") };
-                ui.add(egui::Label::new(line).truncate());
-            });
+            if theme::list_row(ui, egui_phosphor::regular::TEXT_ALIGN_LEFT, &title, &artist).clicked() {
+                chosen = Some(path);
+            }
         }
         let st = crate::ui::i18n::s(app.config.lang);
         egui::CollapsingHeader::new(st.lrc_paste_toggle)

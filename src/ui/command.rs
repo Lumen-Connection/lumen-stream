@@ -273,7 +273,7 @@ fn row(app: &mut App, ui: &mut Ui, h: &Hit, selected: bool) -> egui::Response {
             art.max.x + 12.0
         }
         None => {
-            ui.painter().text(pos2(rect.min.x + 28.0, cy), Align2::CENTER_CENTER, &h.icon, FontId::proportional(18.0), theme::text_muted());
+            theme::paint_icon(ui.painter(), pos2(rect.min.x + 28.0, cy), &h.icon, FontId::proportional(18.0), theme::text_muted());
             rect.min.x + 59.0
         }
     };

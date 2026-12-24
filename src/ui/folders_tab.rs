@@ -8,7 +8,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let narrow = theme::is_narrow(ui);
     let mut new_folder = false;
     if narrow {
-        theme::page_header(ui, s.folders_title, s.folders_subtitle);
+        theme::page_header(ui, s.folders_title, "");
         ui.add_space(8.0);
         new_folder = ui
             .add(theme::accent_button(s.folders_new).min_size(egui::vec2(140.0, 40.0)))
@@ -27,14 +27,6 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                     .clicked();
             });
         });
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(s.folders_subtitle)
-                    .color(theme::text_muted())
-                    .size(14.0),
-            )
-            .wrap(),
-        );
     }
     if new_folder {
         if let Some(picked) = rfd::FileDialog::new().pick_folder() {
@@ -51,6 +43,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let folders = app.folders();
     if folders.is_empty() {
         theme::card_frame().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(
                 egui::RichText::new(s.folders_empty).color(theme::text_faint()),
             );
@@ -62,7 +55,10 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical()
             .max_height(420.0)
             .show(ui, |ui| {
-                for folder in &folders {
+                for (i, folder) in folders.iter().enumerate() {
+                    if i > 0 {
+                        ui.separator();
+                    }
                     let is_default = app.config.default_download_dir.to_string_lossy()
                         == folder.path.as_str();
 
@@ -86,12 +82,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                             if is_default {
                                 label = format!("★ {}", label);
                             }
-                            ui.add_sized(
-                                egui::vec2(180.0, 20.0),
-                                egui::Label::new(
-                                    egui::RichText::new(label).color(theme::text()),
-                                ),
-                            );
+                            crate::ui::widgets::row_label(ui, egui::RichText::new(label).color(theme::text()));
                         }
 
                         ui.with_layout(
@@ -121,7 +112,6 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                             .color(theme::text_faint())
                             .size(12.0),
                     );
-                    ui.separator();
                 }
             });
     });

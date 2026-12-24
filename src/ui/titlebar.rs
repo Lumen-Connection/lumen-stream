@@ -5,7 +5,7 @@
 //! porque o arraste é entregue a ele.
 
 use egui::{
-    Align2, Context, CornerRadius, CursorIcon, FontId, Id, Order, PointerButton, Pos2, Rect, ResizeDirection,
+    Context, CornerRadius, CursorIcon, FontId, Id, Order, PointerButton, Pos2, Rect, ResizeDirection,
     Sense, Ui, Vec2, ViewportCommand, pos2, vec2,
 };
 use egui_phosphor::regular as ic;
@@ -112,7 +112,7 @@ fn control(ui: &mut Ui, icon: &str, tip: &str, close: bool) -> bool {
     if let Some(bg) = bg {
         ui.painter().rect_filled(rect, CornerRadius::ZERO, bg);
     }
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(15.0), color);
+    theme::paint_icon(ui.painter(), rect.center(), icon, FontId::proportional(15.0), color);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     resp.on_hover_text(tip).clicked()
 }

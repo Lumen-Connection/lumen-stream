@@ -460,7 +460,7 @@ fn transcription_of_a_library_song_lives_only_in_the_converter() {
     h.frame(vec![]);
     let all = h.frame(vec![]);
     assert!(has(&all, "Transcrever uma música"));
-    let at = all.iter().find(|(t, _)| t == "Transcrever").expect("botão na lista").1.center();
+    let at = all.iter().find(|(t, _)| t == egui_phosphor::regular::TEXT_ALIGN_LEFT).expect("linha na lista").1.center();
     h.click(at, PointerButton::Primary);
     assert!(started(&mut h), "pelo Converter");
 
@@ -787,7 +787,7 @@ fn the_recap_is_reached_from_home_and_exports_the_card() {
     h.app.music.lib.add_play(id, now, 125_000, 1);
     h.app.music.lib.add_play(id, now, 125_000, 1);
     h.frame(vec![]);
-    let open = h.find("Abrir");
+    let open = h.find("Sua retrospectiva de");
     let texts = h.click(open, PointerButton::Primary);
     assert_eq!(h.app.active_tab, Tab::Recap);
     for expected in ["Faixa 3", "Artista 3", "Álbum 3", "4 min", "reproduções", "de música em", "Salvar como PNG"] {
@@ -1121,10 +1121,25 @@ fn the_news_fit_and_lead_to_each_screen() {
         assert!(h.find("Conhecer a Lumen Connection").y < size.y);
     }
     assert!(!has(&h.frame(vec![]), "Pastas para organizar"));
+    // Com mais de uma versão na lista, o botão fica depois da rolagem.
+    h.size = vec2(1280.0, 1400.0);
+    let scroll = |h: &mut Harness| {
+        h.frame(vec![Event::PointerMoved(egui::pos2(640.0, 700.0))]);
+        h.frame(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -3000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        }]);
+        for _ in 0..30 {
+            h.frame(vec![]);
+        }
+    };
+    scroll(&mut h);
     let at = h.find_exact("Ver tudo");
     h.click(at, PointerButton::Primary);
-    h.size = vec2(1280.0, 1400.0);
-    h.frame(vec![]);
+    scroll(&mut h);
     assert!(has(&h.frame(vec![]), "Pastas para organizar"));
     let at = h.find_exact("Começar a usar");
     h.click(at, PointerButton::Primary);
@@ -1417,4 +1432,65 @@ fn the_phone_can_drive_what_plays_here() {
     assert_eq!(h.app.music.queue.current, Some(ids[2]));
     run(&mut h.app, Cmd::Play(-1, None));
     assert_eq!(h.app.music.queue.current, Some(ids[2]), "música que não existe não muda nada");
+}
+
+/// O ícone fica no centro do botão, e os vizinhos na mesma linha, com o coração
+/// cheio (outra fonte) ou vazio.
+#[test]
+fn icons_sit_in_the_middle_and_share_a_line() {
+    use egui_phosphor::regular as ic;
+    let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() <= 1.0, "{what}: {a} e {b}");
+    let mut h = Harness::new();
+    let dir = std::env::temp_dir().join("lumen-icones");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (id, _) = h.wav(&dir, "Ícones no lugar", "Alguém");
+    h.app.music.play(id, vec![id], "Teste");
+    h.app.go(Tab::Home);
+
+    // A lupa e o "Início" do menu: a linha da marca tem 32 e começa a 14 do alto.
+    h.frame(vec![]);
+    let lens = h.find_exact(ic::MAGNIFYING_GLASS);
+    near(lens.y, 14.0 + 16.0, "a lupa na linha da marca");
+
+    for liked in [false, true] {
+        if h.app.music.current().unwrap().liked != liked {
+            h.app.music.toggle_like(id);
+        }
+        // No cartão do início: mesma linha e vãos iguais.
+        h.app.player_ui.fullscreen = false;
+        h.frame(vec![]);
+        let all = h.frame(vec![]);
+        let hero = |icon: &str| all.iter().filter(|(t, r)| t == icon && r.min.x > 230.0 && r.max.y < 420.0).map(|x| x.1).next().unwrap();
+        let (heart, pencil, full) = (hero(ic::HEART), hero(ic::PENCIL_SIMPLE), hero(ic::ARROWS_OUT_SIMPLE));
+        near(heart.center().y, pencil.center().y, "coração e lápis no início");
+        near(full.center().y, pencil.center().y, "tela cheia e lápis no início");
+        near(pencil.center().x - heart.center().x, full.center().x - pencil.center().x, "vãos do início");
+
+        h.app.player_ui.fullscreen = true;
+        h.frame(vec![]);
+        let (heart, pencil) = (h.find_exact(ic::HEART), h.find_exact(ic::PENCIL_SIMPLE));
+        near(heart.y, pencil.y, "coração e lápis na tela cheia");
+        let back = h.find_exact(ic::SKIP_BACK);
+        let all = h.frame(vec![]);
+        let play = all.iter().find(|(t, _)| t == ic::PAUSE || t == ic::PLAY).unwrap().1.center();
+        near(play.y, back.y, "tocar e anterior");
+        // Os cinco botões ficam no meio da capa, como o título e a barra.
+        let next = h.find_exact(ic::SKIP_FORWARD);
+        let cover = 40.0 + (h.size.x - 80.0 - 48.0) * 0.54 / 2.0;
+        near((back.x + next.x) / 2.0, cover, "botões no meio da capa");
+    }
+    // O triângulo de tocar é deslocado de propósito na grade; o de pausar, não.
+    let mid = egui::pos2(100.0, 100.0);
+    let out = h.ctx.run_ui(RawInput::default(), |ui| {
+        let font = egui::FontId::new(26.0, crate::ui::theme::fill_family());
+        crate::ui::theme::paint_icon(ui.painter(), mid, ic::PAUSE, font, egui::Color32::WHITE);
+    });
+    let mut texts = Vec::new();
+    out.shapes.iter().for_each(|s| collect(&s.shape, s.clip_rect, &mut texts));
+    out.drop_without_applying_deltas();
+    let pause = texts.iter().find(|(t, _)| t == ic::PAUSE).unwrap().1.center();
+    near(pause.x, mid.x, "pausar, de lado");
+    near(pause.y, mid.y, "pausar, na altura");
+    h.app.music.lib.remove_track(id);
+    let _ = std::fs::remove_dir_all(dir);
 }

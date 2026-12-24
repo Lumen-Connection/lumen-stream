@@ -10,39 +10,38 @@ pub fn short_link(s: &str) -> String {
     }
 }
 
+/// Link que a pessoa acabou de copiar, pronto para baixar. Fica abaixo do campo:
+/// acima, ele empurraria o botão que ela ia clicar.
+pub fn copied_link(app: &mut App, ui: &mut egui::Ui, kind: MediaType) {
+    let s = crate::ui::i18n::s(app.config.lang);
+    let Some(link) = app.clip_suggest.clone() else { return };
+    ui.add_space(12.0);
+    theme::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.label(egui::RichText::new(s.clip_detected).color(theme::accent_text()).size(12.0).family(theme::bold()));
+        ui.label(egui::RichText::new(short_link(&link)).color(theme::text_muted()).size(12.0));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if ui.add(theme::accent_button(s.download)).clicked() {
+                match kind {
+                    MediaType::Music => app.music_url = link.clone(),
+                    _ => app.video_url = link.clone(),
+                }
+                app.clip_suggest = None;
+                app.start_url_download(link, kind);
+            }
+            if ui.add(theme::ghost_button("\u{e4f6}")).clicked() {
+                app.clip_suggest = None;
+            }
+        });
+    });
+}
+
 pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let s = crate::ui::i18n::s(app.config.lang);
 
     theme::page_header(ui, s.music_title, s.music_subtitle);
     ui.add_space(20.0);
-
-    if let Some(link) = app.clip_suggest.clone() {
-        theme::card_frame().show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(s.clip_detected)
-                    .color(theme::accent_text())
-                    .size(12.0)
-                    .family(theme::bold()),
-            );
-            ui.label(
-                egui::RichText::new(short_link(&link))
-                    .color(theme::text_muted())
-                    .size(12.0),
-            );
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui.add(theme::accent_button(s.download)).clicked() {
-                    app.music_url = link.clone();
-                    app.clip_suggest = None;
-                    app.start_url_download(link.clone(), MediaType::Music);
-                }
-                if ui.add(theme::ghost_button("\u{e4f6}")).clicked() {
-                    app.clip_suggest = None;
-                }
-            });
-        });
-        ui.add_space(12.0);
-    }
 
     let mut submit = false;
     let mut transcribe = false;
@@ -60,8 +59,8 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            // Reserva "Colar" + "Download" antes de dimensionar o campo.
-            let field_w = (ui.available_width() - 185.0).max(80.0);
+            // Reserva "Colar" + "Baixar" antes de dimensionar o campo.
+            let field_w = (ui.available_width() - 181.0).max(80.0);
             let resp = ui.add_sized(
                 egui::vec2(field_w, 40.0),
                 egui::TextEdit::singleline(&mut app.music_url)
@@ -126,6 +125,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             }
         });
     });
+    copied_link(app, ui, MediaType::Music);
     if submit {
         let url = app.music_url.clone();
         app.start_url_download(url, MediaType::Music);

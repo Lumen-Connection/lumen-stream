@@ -396,7 +396,7 @@ fn cover(ui: &mut Ui, ed: &mut Edit, p: bool, out: &mut Option<Act>) {
         Some(tex) => widgets::paint_texture(ui.painter(), rect, 12, tex.id(), egui::Color32::WHITE),
         None => {
             ui.painter().rect_filled(rect, egui::CornerRadius::same(12), theme::bg_card_hover());
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, ic::IMAGE, FontId::proportional(34.0), theme::text_faint());
+            theme::paint_icon(ui.painter(), rect.center(), ic::IMAGE, FontId::proportional(34.0), theme::text_faint());
         }
     }
     let label = tr(p, "Capa para todas…", "Cover for all…");

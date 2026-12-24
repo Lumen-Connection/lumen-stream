@@ -104,7 +104,7 @@ fn gallery(app: &mut App, ui: &mut Ui) {
     });
 
     ui.horizontal_wrapped(|ui| {
-        theme::section_label(ui, tr(p, "Tema", "Theme"));
+        crate::ui::widgets::row_label(ui, RichText::new(tr(p, "Tema", "Theme")).font(theme::bold_id(12.5)).color(theme::text_muted()));
         ui.add_space(6.0);
         for (k, label) in [
             (Kind::All, tr(p, "Todos", "All")),
@@ -297,7 +297,7 @@ fn swatch(ui: &mut Ui, color: Color32, selected: bool, icon: Option<&str>, tip: 
         ui.painter().circle_stroke(c, 15.0, Stroke::new(2.0_f32, theme::text()));
     }
     if let Some(i) = if selected { Some(ic::CHECK) } else { icon } {
-        ui.painter().text(c, egui::Align2::CENTER_CENTER, i, FontId::proportional(14.0), palettes::on_color(color));
+        theme::paint_icon(ui.painter(), c, i, FontId::proportional(14.0), palettes::on_color(color));
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, tip));
     resp.on_hover_text(tip)

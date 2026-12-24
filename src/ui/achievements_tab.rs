@@ -11,6 +11,10 @@ struct Badge {
     unlocked: bool,
 }
 
+fn plural(n: i64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 fn build_badges(pt: bool, total: i64, mc: i64, vc: i64, cc: i64) -> Vec<Badge> {
     let mut v: Vec<Badge> = Vec::new();
     let tr = |p: &str, e: &str| if pt { p.to_string() } else { e.to_string() };
@@ -41,7 +45,7 @@ fn build_badges(pt: bool, total: i64, mc: i64, vc: i64, cc: i64) -> Vec<Badge> {
         v.push(Badge {
             icon: "\u{e67e}",
             name: tr(p, e),
-            desc: format!("{} downloads", n),
+            desc: plural(*n, "download", "downloads"),
             unlocked: total >= *n,
         });
     }
@@ -61,7 +65,7 @@ fn build_badges(pt: bool, total: i64, mc: i64, vc: i64, cc: i64) -> Vec<Badge> {
         v.push(Badge {
             icon: "\u{e2a6}",
             name: tr(p, e),
-            desc: if pt { format!("{} músicas", n) } else { format!("{} songs", n) },
+            desc: if pt { plural(*n, "música", "músicas") } else { plural(*n, "song", "songs") },
             unlocked: mc >= *n,
         });
     }
@@ -81,7 +85,7 @@ fn build_badges(pt: bool, total: i64, mc: i64, vc: i64, cc: i64) -> Vec<Badge> {
         v.push(Badge {
             icon: "\u{e8c2}",
             name: tr(p, e),
-            desc: if pt { format!("{} vídeos", n) } else { format!("{} videos", n) },
+            desc: if pt { plural(*n, "vídeo", "vídeos") } else { plural(*n, "video", "videos") },
             unlocked: vc >= *n,
         });
     }
@@ -101,7 +105,7 @@ fn build_badges(pt: bool, total: i64, mc: i64, vc: i64, cc: i64) -> Vec<Badge> {
         v.push(Badge {
             icon: "\u{e83c}",
             name: tr(p, e),
-            desc: if pt { format!("{} conversões", n) } else { format!("{} conversions", n) },
+            desc: if pt { plural(*n, "conversão", "conversões") } else { plural(*n, "conversion", "conversions") },
             unlocked: cc >= *n,
         });
     }
@@ -142,35 +146,18 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let cc = app.history_count("convert");
     let total = mc + vc + cc;
 
-    theme::page_header(
-        ui,
-        s.nav_achievements,
-        if pt {
-            "Desbloqueie conquistas usando o Lumen."
-        } else {
-            "Unlock achievements as you use Lumen."
-        },
-    );
+    let badges = build_badges(pt, total, mc, vc, cc);
+    let (done, all) = (badges.iter().filter(|b| b.unlocked).count(), badges.len());
+    let summary = if pt { format!("{done} de {all} desbloqueadas") } else { format!("{done} of {all} unlocked") };
+    theme::page_header(ui, s.nav_achievements, &summary);
     ui.add_space(20.0);
 
-    let badges = build_badges(pt, total, mc, vc, cc);
-
-    let done = badges.iter().filter(|b| b.unlocked).count();
-    ui.label(
-        egui::RichText::new(format!(
-            "{} {} / {}",
-            if pt { "Desbloqueadas:" } else { "Unlocked:" },
-            done,
-            badges.len()
-        ))
-        .color(theme::text_faint())
-        .size(12.0),
-    );
-    ui.add_space(12.0);
-
+    // As colunas dividem a largura toda: a grade termina na margem da página.
+    const GAP: f32 = 12.0;
+    const PAD: f32 = 14.0;
     let avail = ui.available_width();
-    let col_w = CARD_W + 28.0 + 12.0;
-    let cols = ((avail / col_w).floor() as usize).max(1);
+    let cols = (((avail + GAP) / (MIN_W + PAD * 2.0 + GAP)).floor() as usize).max(1);
+    let card_w = ((avail + GAP) / cols as f32 - GAP - PAD * 2.0 - 2.0).floor();
 
     // Todos os cards reservam a altura da descrição mais longa (a "Trifeta"
     // quebra em duas linhas; as demais, em uma). Sem a reserva, só ela fica mais
@@ -184,7 +171,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                     b.desc.clone(),
                     egui::FontId::proportional(11.0),
                     theme::text_faint(),
-                    CARD_W,
+                    card_w,
                 )
                 .rect
                 .height()
@@ -193,10 +180,10 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         .fold(0.0_f32, f32::max);
 
     egui::Grid::new("badges_grid")
-        .spacing(egui::vec2(12.0, 12.0))
+        .spacing(egui::vec2(GAP, GAP))
         .show(ui, |ui| {
             for (i, b) in badges.iter().enumerate() {
-                badge_card(ui, b, pt, desc_h);
+                badge_card(ui, b, card_w, desc_h);
                 if (i + 1) % cols == 0 {
                     ui.end_row();
                 }
@@ -204,11 +191,12 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         });
 }
 
-/// Largura do conteúdo do card — também é a largura em que a descrição quebra.
-const CARD_W: f32 = 150.0;
+/// Menor largura do conteúdo de um card.
+const MIN_W: f32 = 150.0;
 
-/// `desc_h`: altura reservada para a descrição, igual em todos os cards.
-fn badge_card(ui: &mut egui::Ui, b: &Badge, pt: bool, desc_h: f32) {
+/// O bloqueado troca o desenho por um cadeado: dá para distinguir sem depender da cor.
+/// `width`: também é a largura em que a descrição quebra. `desc_h`: altura reservada para a descrição, igual em todos os cards.
+fn badge_card(ui: &mut egui::Ui, b: &Badge, width: f32, desc_h: f32) {
     let (fill, brd, icon_col, name_col) = if b.unlocked {
         (theme::accent_soft(), theme::accent(), theme::accent(), theme::text())
     } else {
@@ -221,10 +209,9 @@ fn badge_card(ui: &mut egui::Ui, b: &Badge, pt: bool, desc_h: f32) {
         .stroke(Stroke::new(1.0_f32, brd))
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
-            ui.set_width(CARD_W);
-            ui.set_min_height(120.0);
+            ui.set_width(width);
             ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new(b.icon).size(34.0).color(icon_col));
+                ui.label(egui::RichText::new(if b.unlocked { b.icon } else { "\u{e2fa}" }).size(34.0).color(icon_col));
                 ui.add_space(2.0);
                 ui.label(
                     egui::RichText::new(b.name.as_str())
@@ -235,7 +222,7 @@ fn badge_card(ui: &mut egui::Ui, b: &Badge, pt: bool, desc_h: f32) {
                 // Bloco de altura fixa: a descrição curta sobra espaço em vez de
                 // encolher o card, e a longa cabe sem esticá-lo.
                 ui.allocate_ui_with_layout(
-                    egui::vec2(CARD_W, desc_h),
+                    egui::vec2(width, desc_h),
                     egui::Layout::top_down(egui::Align::Center),
                     |ui| {
                         ui.set_min_height(desc_h);
@@ -253,13 +240,6 @@ fn badge_card(ui: &mut egui::Ui, b: &Badge, pt: bool, desc_h: f32) {
                         );
                     },
                 );
-                ui.add_space(4.0);
-                let (status, col) = if b.unlocked {
-                    (if pt { "\u{e184} Conquistado" } else { "\u{e184} Unlocked" }, theme::accent())
-                } else {
-                    (if pt { "\u{e2fa} Bloqueado" } else { "\u{e2fa} Locked" }, theme::text_faint())
-                };
-                ui.label(egui::RichText::new(status).size(12.0).family(theme::bold()).color(col));
             });
         });
 }

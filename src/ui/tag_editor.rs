@@ -180,9 +180,9 @@ fn cover(app: &mut App, ui: &mut Ui, ed: &mut TagEditState, p: bool, act: &mut O
     }
     if resp.hovered() || resp.has_focus() {
         ui.painter().rect_filled(rect, egui::CornerRadius::same(14), egui::Color32::from_black_alpha(130));
-        ui.painter().text(
+        theme::paint_icon(
+            ui.painter(),
             rect.center(),
-            egui::Align2::CENTER_CENTER,
             ic::IMAGE,
             FontId::proportional(30.0),
             egui::Color32::WHITE,

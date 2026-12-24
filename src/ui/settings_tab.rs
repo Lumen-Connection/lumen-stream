@@ -16,7 +16,7 @@ pub enum Section {
 pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     let s = crate::ui::i18n::s(app.config.lang);
 
-    theme::page_header(ui, s.settings_title, s.settings_subtitle);
+    theme::page_header(ui, s.settings_title, "");
     ui.add_space(20.0);
 
     let pt = app.config.lang == Lang::Pt;
@@ -113,7 +113,7 @@ fn card_language(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
     theme::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.label(s.settings_language);
+            crate::ui::widgets::row_label(ui, s.settings_language);
             for (lang, label) in [(Lang::Pt, "Português"), (Lang::En, "English")] {
                 let selected = app.config.lang == lang;
                 if ui.add(theme::choice(label, selected)).clicked() && !selected {

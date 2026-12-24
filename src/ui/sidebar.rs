@@ -49,7 +49,11 @@ fn header(app: &mut App, ui: &mut Ui, pt: bool) {
         app.brand_texture = crate::app::load_brand_texture(ui.ctx());
         app.wordmark_texture = crate::app::load_wordmark_texture(ui.ctx());
     }
-    ui.horizontal(|ui| {
+    // Altura fixa: numa linha que cresce com o conteúdo, a lupa, mais alta que a
+    // marca, ficava centralizada mais embaixo que ela.
+    let row = vec2(ui.available_width(), 32.0);
+    ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_height(row.y);
         ui.spacing_mut().item_spacing.x = 10.0;
         // Alinha a marca com os ícones do menu, longe da beira da janela.
         ui.add_space(12.0);
