@@ -25,69 +25,41 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
 }
 
 fn render_game_grid(app: &mut App, ui: &mut egui::Ui, pt: bool) {
-    theme::card_frame().show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("\u{e26e}").size(30.0));
-            ui.add_space(6.0);
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new("GTA V")
-                        .color(theme::text())
-                        .size(18.0)
-                        .family(theme::bold()),
-                );
-                // No Linux o GTA V roda via Proton e não lê Documentos/Rockstar
-                // Games do sistema — a sincronização só funciona no Windows.
-                let on_linux = cfg!(target_os = "linux");
-                if on_linux {
-                    ui.label(
-                        egui::RichText::new(if pt {
-                            "Funcionalidade exclusiva do Windows — indisponível no Linux."
-                        } else {
-                            "Windows-only feature — unavailable on Linux."
-                        })
-                        .color(theme::text_muted())
-                        .size(12.0),
-                    );
-                } else {
-                    let dirs = games::gtav_user_music_dirs();
-                    let exists = dirs.iter().any(|d| d.exists());
-                    let path_txt = dirs
-                        .first()
-                        .map(|d| d.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "—".to_string());
-                    ui.label(
-                        egui::RichText::new(path_txt)
-                            .color(theme::text_muted())
-                            .size(12.0),
-                    );
-                    ui.label(
-                        egui::RichText::new(if exists {
-                            if pt { "Pasta encontrada." } else { "Folder found." }
-                        } else if pt {
-                            "Pasta ainda não existe — será criada ao sincronizar."
-                        } else {
-                            "Folder doesn't exist yet — it'll be created on sync."
-                        })
-                        .color(if exists { theme::accent_text() } else { theme::text_muted() })
-                        .size(12.0),
-                    );
-                }
+    // No Linux o GTA V roda via Proton e não lê Documentos/Rockstar Games do
+    // sistema: a sincronização só funciona no Windows.
+    let on_linux = cfg!(target_os = "linux");
+    let mut lines = Vec::new();
+    if on_linux {
+        lines.push(if pt { "Só funciona no Windows.".to_string() } else { "Only works on Windows.".to_string() });
+    } else {
+        let dirs = games::gtav_user_music_dirs();
+        lines.extend(dirs.first().map(|d| d.to_string_lossy().to_string()));
+        // A pasta existir é o normal; só o contrário precisa ser dito.
+        if !dirs.iter().any(|d| d.exists()) {
+            lines.push(if pt { "A pasta será criada ao sincronizar.".to_string() } else { "The folder is created when you sync.".to_string() });
+        }
+    }
+    let card = ui.add_enabled_ui(!on_linux, |ui| {
+        theme::click_card(ui, "GTA V", |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("\u{e26e}").size(30.0));
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("GTA V").color(theme::text()).size(18.0).family(theme::bold()));
+                    for line in &lines {
+                        ui.label(egui::RichText::new(line).color(theme::text_muted()).size(12.0));
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new(egui_phosphor::regular::CARET_RIGHT).size(18.0).color(theme::text_muted()));
+                });
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let on_linux = cfg!(target_os = "linux");
-                if ui
-                    .add_enabled(
-                        !on_linux,
-                        theme::accent_button(if pt { "Abrir" } else { "Open" }),
-                    )
-                    .clicked()
-                {
-                    app.selected_game = Some(GameTarget::GtaV);
-                }
-            });
-        });
+        })
     });
+    if card.inner.clicked() {
+        app.selected_game = Some(GameTarget::GtaV);
+    }
 }
 
 fn render_gtav(app: &mut App, ui: &mut egui::Ui, pt: bool) {

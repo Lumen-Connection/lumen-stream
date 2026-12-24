@@ -1,12 +1,13 @@
 use crate::app::{App, MediaType};
 use crate::queue::{self, JobStatus};
 use crate::ui::theme;
+use crate::ui::widgets::row_label;
 
 pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let s = crate::ui::i18n::s(app.config.lang);
     let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
 
-    theme::page_header(ui, s.queue_title, s.queue_subtitle);
+    theme::page_header(ui, s.queue_title, "");
     ui.add_space(20.0);
 
     theme::card_frame().show(ui, |ui| {
@@ -27,7 +28,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.add_space(10.0);
 
         ui.horizontal(|ui| {
-            ui.label(s.queue_type);
+            row_label(ui, s.queue_type);
             if type_button(ui, s.type_music, app.batch_media_type == MediaType::Music) {
                 app.batch_media_type = MediaType::Music;
                 app.batch_format = app.config.music_format.clone();
@@ -49,7 +50,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 .collect()
         };
         ui.horizontal(|ui| {
-            ui.label(if pt { "Formato:" } else { "Format:" });
+            row_label(ui, s.f_format);
             for (format, label) in formats {
                 let selected = app.batch_format == format;
                 if ui.add(theme::choice(label, selected)).clicked() {
@@ -60,7 +61,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
-            ui.label(s.settings_quality);
+            row_label(ui, s.f_quality);
             for q in ["best", "high", "medium"] {
                 let selected = app.batch_quality == q;
                 if ui.add(theme::choice(crate::ui::i18n::quality(pt, q), selected)).clicked() {
@@ -70,17 +71,9 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         });
         ui.add_space(12.0);
 
-        ui.horizontal(|ui| {
-            if ui
-                .add(theme::accent_button(s.queue_add).min_size(egui::vec2(160.0, 38.0)))
-                .clicked()
-            {
-                enqueue_input(app);
-            }
-            if ui.add(theme::ghost_button(s.queue_clear_done)).clicked() {
-                app.queue.clear_finished();
-            }
-        });
+        if ui.add(theme::accent_button(s.queue_add).min_size(egui::vec2(160.0, 38.0))).clicked() {
+            enqueue_input(app);
+        }
     });
 
     ui.add_space(20.0);
@@ -290,16 +283,23 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
         })
         .collect();
 
-    ui.label(
-        egui::RichText::new(s.queue_items)
-            .color(theme::text())
-            .size(18.0)
-            .family(theme::bold()),
-    );
+    let done = |x: &JobStatus| matches!(x, JobStatus::Completed(_) | JobStatus::Failed(_) | JobStatus::Cancelled);
+    let any_done = snapshot.iter().any(|j| done(&j.3));
+    // Altura fixa: o botão aparece quando há o que limpar, sem empurrar a lista.
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_height(34.0);
+        ui.label(egui::RichText::new(s.queue_items).color(theme::text()).size(18.0).family(theme::bold()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if any_done && ui.add(theme::ghost_button(s.queue_clear_done)).clicked() {
+                app.queue.clear_finished();
+            }
+        });
+    });
     ui.add_space(10.0);
 
     if snapshot.is_empty() {
         theme::card_frame().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(egui::RichText::new(s.queue_empty).color(theme::text_faint()));
         });
         return;

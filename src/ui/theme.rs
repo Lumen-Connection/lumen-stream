@@ -358,10 +358,45 @@ pub fn card_frame() -> egui::Frame {
         .inner_margin(egui::Margin::same(CARD_MARGIN as i8))
 }
 
+/// Cartão que é um botão inteiro: clica-se em qualquer ponto dele.
+pub fn click_card(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+    let mut card = card_frame().begin(ui);
+    add(&mut card.content_ui);
+    let resp = card.allocate_space(ui).interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() || resp.has_focus() {
+        card.frame = card.frame.fill(bg_card_hover());
+    }
+    card.paint(ui);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    resp
+}
+
+/// Linha de lista clicável de ponta a ponta: ícone, texto e um detalhe à direita.
+pub fn list_row(ui: &mut egui::Ui, icon: &str, label: &str, detail: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
+    let on = resp.hovered() || resp.has_focus();
+    let p = ui.painter();
+    if on {
+        p.rect_filled(rect, CornerRadius::same(widget_rounding()), bg_card_hover());
+    }
+    let cy = rect.center().y;
+    let color = if on { accent_text() } else { text_muted() };
+    paint_icon(p, egui::pos2(rect.min.x + 18.0, cy), icon, FontId::proportional(16.0), color);
+    let right = p.layout_no_wrap(detail.to_owned(), FontId::proportional(12.0), text_muted());
+    let end = rect.max.x - 10.0 - right.size().x;
+    p.galley(egui::pos2(end, cy - right.size().y / 2.0), right, text_muted());
+    let x = rect.min.x + 38.0;
+    let name = elided(p, label, FontId::proportional(14.0), text(), end - 12.0 - x);
+    p.galley(egui::pos2(x, cy - name.size().y / 2.0), name, text());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub fn accent_button(label: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(label).font(bold_id(14.5)).color(on_accent()))
         .fill(accent())
-        .stroke(Stroke::NONE)
+        // Contorno da cor do fundo: sem ele o botão sai 2 px mais baixo que o vizinho.
+        .stroke(Stroke::new(1.0_f32, accent()))
         .corner_radius(CornerRadius::same(widget_rounding()))
 }
 
@@ -413,7 +448,7 @@ pub fn check(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     p.rect(at, CornerRadius::same(5), fill, Stroke::new(1.5_f32, line), egui::StrokeKind::Inside);
     if *on {
         let font = egui::FontId::proportional(13.0);
-        p.text(at.center(), egui::Align2::CENTER_CENTER, egui_phosphor::regular::CHECK, font, on_accent());
+        paint_icon(p, at.center(), egui_phosphor::regular::CHECK, font, on_accent());
     }
     if resp.has_focus() {
         p.rect_stroke(at.expand(3.0), CornerRadius::same(7), Stroke::new(1.5_f32, text()), egui::StrokeKind::Inside);
@@ -438,6 +473,28 @@ pub fn section_label(ui: &mut egui::Ui, s: &str) {
     ui.label(RichText::new(s).font(bold_id(12.5)).color(text_muted()));
 }
 
+/// Espaços do app, em passos de 4. Margem ou vão novo sai daqui, não de um número solto.
+pub mod space {
+    pub const XS: f32 = 4.0;
+    pub const SM: f32 = 8.0;
+    pub const MD: f32 = 16.0;
+    pub const LG: f32 = 20.0;
+    pub const XL: f32 = 36.0;
+}
+
+/// Folga entre o desenho do ícone e a beira do `icon_button`, de cada lado.
+pub const ICON_PAD: f32 = 7.0;
+
+/// Pinta um ícone com o desenho no centro de `center`. `Painter::text` centraliza a
+/// linha de texto, e as fontes de ícone comum e preenchido têm linhas de alturas
+/// diferentes: o mesmo ícone descia ao ficar ativo. Na horizontal vale a largura da
+/// letra, que já é a grade em que os ícones foram desenhados.
+pub fn paint_icon(painter: &egui::Painter, center: egui::Pos2, icon: &str, font: FontId, color: Color32) {
+    let galley = painter.layout_no_wrap(icon.to_owned(), font, color);
+    let at = egui::pos2(center.x - galley.size().x / 2.0, center.y - galley.mesh_bounds.center().y);
+    painter.galley(at, galley, color);
+}
+
 /// Botão redondo só com ícone. `active` usa o ícone preenchido, em destaque.
 pub fn icon_button(
     ui: &mut egui::Ui,
@@ -446,7 +503,7 @@ pub fn icon_button(
     active: bool,
     tip: &str,
 ) -> egui::Response {
-    let side = size + 14.0;
+    let side = size + ICON_PAD * 2.0;
     let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
     let on = resp.hovered() || resp.has_focus();
     if on && ui.is_enabled() {
@@ -460,7 +517,7 @@ pub fn icon_button(
     };
     let family = if active { fill_family() } else { FontFamily::Proportional };
     let font = FontId::new(size, family);
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, font, color);
+    paint_icon(ui.painter(), rect.center(), icon, font, color);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
 }
@@ -511,13 +568,7 @@ pub fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> e
         text_muted()
     };
     let family = if selected { fill_family() } else { FontFamily::Proportional };
-    painter.text(
-        egui::pos2(rect.min.x + 20.0, rect.center().y),
-        egui::Align2::CENTER_CENTER,
-        icon,
-        FontId::new(18.0, family),
-        fg,
-    );
+    paint_icon(&painter, egui::pos2(rect.min.x + 20.0, rect.center().y), icon, FontId::new(18.0, family), fg);
     let font = if selected { bold_id(14.5) } else { FontId::proportional(14.5) };
     let galley = elided(&painter, label, font, fg, rect.width() - 48.0);
     let y = rect.center().y - galley.size().y / 2.0;

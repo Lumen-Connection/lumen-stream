@@ -22,17 +22,8 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     theme::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         let mut enabled = app.config.copy_to_cloud;
-        if ui
-            .checkbox(
-                &mut enabled,
-                if pt {
-                    "Enviar cópia para a nuvem ao concluir"
-                } else {
-                    "Send a copy to the cloud when finished"
-                },
-            )
-            .changed()
-        {
+        let label = if pt { "Enviar cópia para a nuvem ao concluir" } else { "Send a copy to the cloud when finished" };
+        if theme::check(ui, &mut enabled, label).changed() {
             app.config.copy_to_cloud = enabled;
             changed = true;
         }
@@ -46,33 +37,23 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         );
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let mut path = app.config.cloud_folder.clone();
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut path)
-                        // Reserva o botão "Escolher" antes de dimensionar o campo.
-                        .desired_width((ui.available_width() - 130.0).max(80.0))
-                        .hint_text(if pt {
-                            "Ex.: G:\\Meu Drive\\Lumen"
-                        } else {
-                            "e.g. G:\\My Drive\\Lumen"
-                        })
-                        .text_color(theme::text()),
-                )
-                .changed()
-            {
-                app.config.cloud_folder = path;
-                changed = true;
-            }
-            if ui
-                .add(theme::accent_button(if pt { "\u{e24a} Escolher" } else { "\u{e24a} Choose" }))
-                .clicked()
-            {
-                if let Some(picked) = rfd::FileDialog::new().pick_folder() {
-                    app.config.cloud_folder = picked.to_string_lossy().to_string();
-                    changed = true;
+            // Da direita para a esquerda: o botão encosta na margem e o campo leva o resto.
+            ui.spacing_mut().interact_size.y = 38.0;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let choose = if pt { "\u{e24a}  Escolher" } else { "\u{e24a}  Choose" };
+                if ui.add(theme::accent_button(choose)).clicked() {
+                    if let Some(picked) = rfd::FileDialog::new().pick_folder() {
+                        app.config.cloud_folder = picked.to_string_lossy().to_string();
+                        changed = true;
+                    }
                 }
-            }
+                let hint = if pt { concat!("Ex.: G:\\Meu Drive\\", brand!()) } else { concat!("e.g. G:\\My Drive\\", brand!()) };
+                let field = egui::TextEdit::singleline(&mut app.config.cloud_folder)
+                    .desired_width(f32::INFINITY)
+                    .hint_text(hint)
+                    .text_color(theme::text());
+                changed |= ui.add(field).changed();
+            });
         });
     });
 
@@ -90,11 +71,11 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             egui::RichText::new(if pt {
                 "Aponte para a pasta local que seu app do Drive/OneDrive/Dropbox sincroniza. \
                  Cada download concluído é copiado para lá, e o próprio serviço faz o upload. \
-                 Não é preciso login dentro do Lumen."
+                 Não é preciso entrar em nenhuma conta."
             } else {
                 "Point to the local folder your Drive/OneDrive/Dropbox app syncs. \
                  Each finished download is copied there, and the service uploads it. \
-                 No login needed inside Lumen."
+                 You don't need to sign in."
             })
             .color(theme::text_muted())
             .size(12.0),

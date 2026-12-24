@@ -22,6 +22,14 @@ pub fn row_label(ui: &mut Ui, text: impl Into<egui::RichText>) -> egui::Response
     ui.allocate_ui_with_layout(vec2(width, 34.0), layout, |ui| ui.add(egui::Label::new(label).extend())).inner
 }
 
+/// Data do banco ("2026-12-21 22:49:26") como se lê: sem segundos e, em português,
+/// com o dia na frente.
+pub fn when(created_at: &str, pt: bool) -> String {
+    let format = if pt { "%d/%m/%Y %H:%M" } else { "%Y-%m-%d %H:%M" };
+    chrono::NaiveDateTime::parse_from_str(created_at, "%Y-%m-%d %H:%M:%S")
+        .map_or_else(|_| created_at.to_string(), |d| d.format(format).to_string())
+}
+
 pub fn clock(ms: u64) -> String {
     let s = ms / 1000;
     match s / 3600 {
@@ -140,9 +148,9 @@ pub fn paint_cover(ui: &Ui, covers: &mut Covers, rect: Rect, rounding: u8, c: &C
         return paint_texture(ui.painter(), rect, rounding, cover.tex.id(), Color32::WHITE);
     }
     paint_gradient(ui, covers, rect, rounding, c.colors);
-    ui.painter().text(
+    theme::paint_icon(
+        ui.painter(),
         rect.center(),
-        egui::Align2::CENTER_CENTER,
         c.icon,
         FontId::new(rect.height() * 0.4, theme::fill_family()),
         Color32::from_white_alpha(225),
@@ -192,9 +200,9 @@ pub fn play_button(ui: &mut Ui, side: f32, playing: bool, tip: &str) -> egui::Re
 fn paint_play(ui: &Ui, rect: Rect, playing: bool, hot: bool) {
     let grow = if hot { 1.5 } else { 0.0 };
     ui.painter().circle_filled(rect.center(), rect.width() / 2.0 + grow, theme::accent());
-    ui.painter().text(
+    theme::paint_icon(
+        ui.painter(),
         rect.center(),
-        egui::Align2::CENTER_CENTER,
         if playing { ic::PAUSE } else { ic::PLAY },
         FontId::new(rect.width() * 0.46, theme::fill_family()),
         theme::on_accent(),

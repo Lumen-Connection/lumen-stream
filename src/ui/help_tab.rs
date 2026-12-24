@@ -9,11 +9,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     theme::page_header(
         ui,
         s.nav_help,
-        if pt {
-            "Perguntas frequentes, atalhos e ferramentas de suporte."
-        } else {
-            "FAQ, shortcuts and support tools."
-        },
+        "",
     );
     ui.add_space(20.0);
     let news = if pt { "Ver as novidades desta versão" } else { "See what's new in this version" };
@@ -25,7 +21,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let faq: &[(&str, &str)] = if pt {
         &[
             ("Como baixar um vídeo ou música?",
-             "Cole o link na aba Baixar Vídeo/Música e clique em Download. Você pode ajustar nome, pasta, formato e qualidade antes de confirmar."),
+             "Cole o link na aba Baixar Vídeo/Música e clique em Baixar. Você pode ajustar nome, pasta, formato e qualidade antes de confirmar."),
             ("O download falhou. O que fazer?",
              "Em Configurações → Sistema, clique em \"Atualizar yt-dlp\" (o YouTube muda com frequência). Veja também o \"Modo de diagnóstico\" e o log."),
             ("Como baixar de uma playlist?",

@@ -63,16 +63,22 @@ fn pt(app: &App) -> bool {
 
 // ---------------------------------------------------------------- controles
 
+/// Ícones ao lado do botão de tocar: (aleatório e repetir, anterior e próxima).
+fn transport_icons(big: f32) -> (f32, f32) {
+    let small = big * 0.42;
+    (small, small + 3.0)
+}
+
 /// Aleatório, anterior, tocar, próxima, repetir.
 fn transport(app: &mut App, ui: &mut Ui, big: f32) {
     let p = pt(app);
-    let small = big * 0.42;
+    let (small, skip) = transport_icons(big);
     let shuffle = app.music.queue.shuffle;
     if theme::icon_button(ui, ic::SHUFFLE, small, shuffle, tr(p, "Ordem aleatória", "Shuffle")).clicked() {
         app.music.queue.set_shuffle(!shuffle);
         app.music.save();
     }
-    if theme::icon_button(ui, ic::SKIP_BACK, small + 3.0, false, tr(p, "Anterior (Ctrl+←)", "Previous (Ctrl+←)")).clicked() {
+    if theme::icon_button(ui, ic::SKIP_BACK, skip, false, tr(p, "Anterior (Ctrl+←)", "Previous (Ctrl+←)")).clicked() {
         app.music.prev();
     }
     let playing = app.music.is_playing();
@@ -82,7 +88,7 @@ fn transport(app: &mut App, ui: &mut Ui, big: f32) {
             app.music.toggle();
         }
     });
-    if theme::icon_button(ui, ic::SKIP_FORWARD, small + 3.0, false, tr(p, "Próxima (Ctrl+→)", "Next (Ctrl+→)")).clicked() {
+    if theme::icon_button(ui, ic::SKIP_FORWARD, skip, false, tr(p, "Próxima (Ctrl+→)", "Next (Ctrl+→)")).clicked() {
         app.music.next();
     }
     let repeat = app.music.queue.repeat;
@@ -248,7 +254,7 @@ pub fn render_bar(app: &mut App, root: &mut Ui) {
                     widgets::paint_cover(ui, &mut app.music.covers, r, 9, &cover);
                     if resp.hovered() {
                         ui.painter().rect_filled(r, CornerRadius::same(9), Color32::from_black_alpha(120));
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, ic::ARROWS_OUT_SIMPLE, FontId::proportional(20.0), Color32::WHITE);
+                        theme::paint_icon(ui.painter(), r.center(), ic::ARROWS_OUT_SIMPLE, FontId::proportional(20.0), Color32::WHITE);
                     }
                     track_context_menu(app, &resp, &t);
                     if resp.on_hover_text(tr(p, "Abrir em tela cheia", "Open full screen")).clicked() {
@@ -510,7 +516,7 @@ fn queue_row(app: &mut App, ui: &mut Ui, id: i64, number: &str, kind: Row) -> (e
         let at = Rect::from_center_size(pos2(rect.max.x - 18.0, cy), Vec2::splat(28.0));
         let b = ui.interact(at, resp.id.with("tirar"), Sense::click());
         let c = if b.hovered() { theme::text() } else { theme::text_muted() };
-        ui.painter().text(at.center(), Align2::CENTER_CENTER, ic::X, FontId::proportional(15.0), c);
+        theme::paint_icon(ui.painter(), at.center(), ic::X, FontId::proportional(15.0), c);
         remove = b.on_hover_text(tr(p, "Tirar da fila", "Remove from queue")).clicked();
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &t.title));
@@ -733,7 +739,9 @@ pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
         let below = Rect::from_min_size(pos2(left.center().x - w / 2.0, bottom + 22.0), vec2(w, controls - 22.0));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(below).layout(Layout::top_down(Align::Min)));
         c.horizontal(|ui| {
-            let tw = w - 96.0;
+            const ICON: f32 = 22.0;
+            ui.spacing_mut().item_spacing.x = theme::space::SM;
+            let tw = w - 2.0 * (ICON + theme::ICON_PAD * 2.0 + theme::space::SM);
             ui.allocate_ui_with_layout(vec2(tw, 56.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_min_width(tw);
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -751,17 +759,19 @@ pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
                     open_artist_of(app, &t);
                 }
             });
-            edit_button(app, ui, 22.0);
-            like_button(app, ui, 24.0);
+            edit_button(app, ui, ICON);
+            like_button(app, ui, ICON);
         });
         c.add_space(4.0);
         seek_bar(app, &mut c, w);
         c.add_space(6.0);
         c.allocate_ui_with_layout(vec2(w, 58.0), Layout::left_to_right(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let used = 56.0 + 4.0 * 40.0 + 4.0 * 8.0;
+            const PLAY: f32 = 56.0;
+            let (small, skip) = transport_icons(PLAY);
+            let used = PLAY + 2.0 * (small + skip) + 8.0 * theme::ICON_PAD + 4.0 * theme::space::SM;
+            ui.spacing_mut().item_spacing.x = theme::space::SM;
             ui.add_space(((w - used) / 2.0).max(0.0));
-            transport(app, ui, 56.0);
+            transport(app, ui, PLAY);
         });
     });
 }

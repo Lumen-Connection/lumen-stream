@@ -7,34 +7,6 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
     theme::page_header(ui, s.video_title, s.video_subtitle);
     ui.add_space(20.0);
 
-    if let Some(link) = app.clip_suggest.clone() {
-        theme::card_frame().show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(s.clip_detected)
-                    .color(theme::accent_text())
-                    .size(12.0)
-                    .family(theme::bold()),
-            );
-            ui.label(
-                egui::RichText::new(crate::ui::music_tab::short_link(&link))
-                    .color(theme::text_muted())
-                    .size(12.0),
-            );
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui.add(theme::accent_button(s.download)).clicked() {
-                    app.video_url = link.clone();
-                    app.clip_suggest = None;
-                    app.start_url_download(link.clone(), MediaType::Video);
-                }
-                if ui.add(theme::ghost_button("\u{e4f6}")).clicked() {
-                    app.clip_suggest = None;
-                }
-            });
-        });
-        ui.add_space(12.0);
-    }
-
     let mut submit = false;
     let mut transcribe = false;
     let mut thumbnail = false;
@@ -53,8 +25,8 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            // Reserva "Colar" + "Download" antes de dimensionar o campo.
-            let field_w = (ui.available_width() - 185.0).max(80.0);
+            // Reserva "Colar" + "Baixar" antes de dimensionar o campo.
+            let field_w = (ui.available_width() - 181.0).max(80.0);
             let resp = ui.add_sized(
                 egui::vec2(field_w, 40.0),
                 egui::TextEdit::singleline(&mut app.video_url)
@@ -125,6 +97,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
             }
         });
     });
+    crate::ui::music_tab::copied_link(app, ui, MediaType::Video);
     if submit {
         let url = app.video_url.clone();
         app.start_url_download(url, MediaType::Video);

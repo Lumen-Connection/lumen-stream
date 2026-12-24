@@ -44,6 +44,57 @@ struct Release {
 /// Da mais nova para a mais antiga.
 const RELEASES: &[Release] = &[
     Release {
+        version: "2.7.1",
+        main: &[
+            Item {
+                icon: ic::HEART,
+                title: ("Ícones no lugar", "Icons where they belong"),
+                text: (
+                    "Tocar, pausar e curtir ficam no centro do botão e na mesma linha dos vizinhos, também quando estão ativos.",
+                    "Play, pause and like sit in the middle of their buttons and in line with the ones beside them, even when active.",
+                ),
+                go: None,
+            },
+            Item {
+                icon: ic::HOUSE,
+                title: ("Cartão do início com margens iguais", "Even margins on the home card"),
+                text: (
+                    "O texto fica à mesma distância de todas as bordas, e os botões têm o mesmo espaço entre si.",
+                    "The text keeps the same distance from every edge, and the buttons are evenly spaced.",
+                ),
+                go: None,
+            },
+            Item {
+                icon: ic::MAGNIFYING_GLASS,
+                title: ("Busca alinhada à marca", "Search in line with the logo"),
+                text: (
+                    "A lupa do menu lateral fica na mesma altura do nome do app.",
+                    "The magnifying glass in the side menu is level with the app name.",
+                ),
+                go: None,
+            },
+            Item {
+                icon: ic::CURSOR_CLICK,
+                title: ("Clique em qualquer ponto", "Click anywhere"),
+                text: (
+                    "Downloads recentes, retrospectiva, jogos e músicas para transcrever abrem pela linha ou pelo cartão inteiro.",
+                    "Recent downloads, the recap, games and songs to transcribe open from the whole row or card.",
+                ),
+                go: None,
+            },
+            Item {
+                icon: ic::BROOM,
+                title: ("Telas mais limpas", "Cleaner screens"),
+                text: (
+                    "Saíram os textos repetidos e os termos técnicos. O link copiado aparece abaixo do campo, sem empurrar os botões.",
+                    "Repeated text and technical terms are gone. A copied link shows below the field, without pushing the buttons.",
+                ),
+                go: None,
+            },
+        ],
+        more: &[],
+    },
+    Release {
         version: "2.7.0",
         main: &[
             Item {
@@ -201,8 +252,11 @@ pub fn at_start(config: &mut Config) -> NewsUi {
     NewsUi { shown, all: false }
 }
 
+/// Uma versão de ajustes vem junto da que ela ajusta: sozinha, esconderia os recursos novos.
 pub fn open(app: &mut App) {
-    app.news = NewsUi { shown: vec![0], all: false };
+    let line = |r: &Release| r.version.rsplit_once('.').map(|v| v.0);
+    let shown = (0..RELEASES.len()).filter(|i| line(&RELEASES[*i]) == line(&RELEASES[0])).collect();
+    app.news = NewsUi { shown, all: false };
 }
 
 enum Act {
@@ -247,7 +301,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
                 }
             }
             ui.add_space(8.0);
-            if !all && ui.add(theme::ghost_button(tr(p, "Ver tudo", "See everything"))).clicked() {
+            if !all && shown.iter().any(|i| !RELEASES[*i].more.is_empty()) && ui.add(theme::ghost_button(tr(p, "Ver tudo", "See everything"))).clicked() {
                 all = true;
             }
         });
@@ -285,7 +339,7 @@ fn row(ui: &mut Ui, item: &Item, p: bool) -> Option<Try> {
         ui.spacing_mut().item_spacing.x = 16.0;
         let (r, _) = ui.allocate_exact_size(vec2(38.0, 38.0), egui::Sense::hover());
         ui.painter().rect_filled(r, 10, theme::accent_soft());
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, item.icon, egui::FontId::proportional(19.0), theme::accent_text());
+        theme::paint_icon(ui.painter(), r.center(), item.icon, egui::FontId::proportional(19.0), theme::accent_text());
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             let title = RichText::new(tr(p, item.title.0, item.title.1)).font(theme::bold_id(15.0));
@@ -356,12 +410,12 @@ mod tests {
 
     #[test]
     fn news_show_once_after_an_update_and_never_on_a_new_install() {
-        assert_eq!(since("", "2.6.0"), [1], "quem vem da 2.5, que não guardava a versão vista");
-        assert_eq!(since("2.5.0", "2.7.0"), [0, 1], "pulou uma versão");
+        assert_eq!(since("", "2.6.0"), [2], "quem vem da 2.5, que não guardava a versão vista");
+        assert_eq!(since("2.5.0", "2.7.0"), [1, 2], "pulou uma versão");
         assert_eq!(since("2.6.0", "2.6.0"), Vec::<usize>::new());
         assert_eq!(since("2.5.0", "2.5.9"), Vec::<usize>::new(), "nada do futuro");
         let mut c = Config { onboarded: true, seen_version: "2.6.0".into(), ..Default::default() };
-        assert_eq!(at_start(&mut c).shown, [0]);
+        assert_eq!(at_start(&mut c).shown, [0, 1]);
         assert!(at_start(&mut c).shown.is_empty(), "uma vez só");
         let mut c = Config { onboarded: false, ..Default::default() };
         assert!(at_start(&mut c).shown.is_empty(), "instalação nova");

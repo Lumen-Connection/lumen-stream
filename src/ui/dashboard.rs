@@ -489,7 +489,7 @@ fn render_detached(app: &mut App, ctx: &egui::Context) {
     for tab in tabs {
         let mut close = false;
         let id = egui::ViewportId::from_hash_of(("lumen_detached", tab));
-        let title = format!("Lumen — {}", tab_title(tab, &s));
+        let title = format!("{}: {}", brand!(), tab_title(tab, &s));
         ctx.show_viewport_immediate(
             id,
             egui::ViewportBuilder::default()

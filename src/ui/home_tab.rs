@@ -42,6 +42,10 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
 
 /// Cartão grande do topo. Com música, continua de onde parou; sem biblioteca,
 /// ensina a começar.
+///
+/// Margens: `pad` igual nos quatro lados e entre o texto e a capa; o bloco de texto
+/// fica centralizado na altura. Entre linhas, XS; do texto aos botões, MD; entre um
+/// botão e outro, LG de vão visível (a folga interna do ícone entra na conta).
 fn hero(app: &mut App, ctx: &egui::Context, ui: &mut Ui, pt: bool) {
     let w = ui.available_width();
     let h = if w < 560.0 { 190.0 } else { 270.0 };
@@ -57,7 +61,8 @@ fn hero(app: &mut App, ctx: &egui::Context, ui: &mut Ui, pt: bool) {
     let base = (palettes::mix(theme::bg_card(), accent, 0.42), theme::bg_card());
     widgets::paint_gradient(ui, &mut app.music.covers, rect, ROUND, base);
 
-    let pad = if w < 560.0 { 20.0 } else { 36.0 };
+    use theme::space;
+    let pad = if w < 560.0 { space::LG } else { space::XL };
     let mut text_w = w - pad * 2.0;
     if let Some(t) = &track {
         // A capa encosta na direita e some no degradê em direção ao texto.
@@ -71,11 +76,11 @@ fn hero(app: &mut App, ctx: &egui::Context, ui: &mut Ui, pt: bool) {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             ui.painter().add(egui::epaint::RectShape::filled(art, round, Color32::WHITE).with_texture(tex, uv));
             fade(ui, Rect::from_min_size(art.min, vec2(h * 0.55, h)), base, rect);
-            text_w = w - h - pad * 1.5;
+            text_w = w - h - pad * 2.0;
         }
     }
 
-    let inner = Rect::from_min_size(rect.min + vec2(pad, pad * 0.8), vec2(text_w.max(140.0), h - pad * 1.6));
+    let inner = Rect::from_min_size(rect.min + vec2(pad, pad), vec2(text_w.max(140.0), h - pad * 2.0));
     let mut c = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
     let ui = &mut c;
     let size = if w < 560.0 { 24.0 } else { 38.0 };
@@ -91,16 +96,24 @@ fn hero(app: &mut App, ctx: &egui::Context, ui: &mut Ui, pt: bool) {
             tr(pt, "Cole um link abaixo ou traga suas músicas para a biblioteca.", "Paste a link below or bring your songs into the library.").to_string(),
         ),
     };
-    ui.spacing_mut().item_spacing.y = 4.0;
-    let free = h - pad * 1.6 - (17.0 + size * 1.3 + 22.0 + 14.0 + 46.0);
+    const BUTTON_H: f32 = 42.0;
+    const ICON: f32 = 20.0;
+    ui.spacing_mut().item_spacing.y = space::XS;
+    // Medido, não estimado: cada tema tem a sua fonte.
+    let title_font = theme::title(&heading, size);
+    let title_h = egui::WidgetText::from(title_font).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().y;
+    let line = |ui: &Ui, font| ui.painter().layout_no_wrap("A".into(), font, Color32::WHITE).size().y;
+    let lines = line(ui, theme::bold_id(13.0)) + title_h + line(ui, egui::FontId::proportional(15.5));
+    let free = inner.height() - (lines + 2.0 * space::XS + space::MD + BUTTON_H);
     ui.add_space((free / 2.0).max(0.0));
     ui.label(RichText::new(kind).font(theme::bold_id(13.0)).color(theme::text()));
     ui.add(egui::Label::new(theme::title(&heading, size)).truncate()).on_hover_text(&heading);
     ui.add(egui::Label::new(RichText::new(sub).size(15.5).color(palettes::mix(theme::text(), theme::text_muted(), 0.5))).truncate());
-    ui.add_space(10.0);
+    ui.add_space(space::MD - space::XS);
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::LG - theme::ICON_PAD * 2.0;
         let Some(t) = track else {
-            if ui.add(theme::accent_button(&format!("{}  {}", ic::FOLDER_PLUS, tr(pt, "Adicionar pasta de músicas", "Add music folder"))).min_size(vec2(0.0, 42.0))).clicked() {
+            if ui.add(theme::accent_button(&format!("{}  {}", ic::FOLDER_PLUS, tr(pt, "Adicionar pasta de músicas", "Add music folder"))).min_size(vec2(0.0, BUTTON_H))).clicked() {
                 library_tab::add_folder(app, ctx);
             }
             return;
@@ -111,7 +124,7 @@ fn hero(app: &mut App, ctx: &egui::Context, ui: &mut Ui, pt: bool) {
             (_, true) => (ic::PLAY, tr(pt, "Continuar", "Resume")),
             _ => (ic::PLAY, tr(pt, "Começar a ouvir", "Start listening")),
         };
-        let b = theme::accent_button(&format!("{icon}  {label}")).min_size(vec2(130.0, 42.0)).corner_radius(CornerRadius::same(21));
+        let b = theme::accent_button(&format!("{icon}  {label}")).min_size(vec2(130.0, BUTTON_H)).corner_radius(CornerRadius::same(21));
         if ui.add_enabled(app.music.can_play(), b).clicked() {
             if playing {
                 app.music.toggle();
@@ -120,14 +133,16 @@ fn hero(app: &mut App, ctx: &egui::Context, ui: &mut Ui, pt: bool) {
                 app.music.play(t.id, all, tr(pt, "Biblioteca", "Library"));
             }
         }
-        if theme::icon_button(ui, ic::HEART, 21.0, t.liked, tr(pt, "Curtir", "Like")).clicked() {
+        // O botão cheio não tem folga interna; a dele entra aqui.
+        ui.add_space(theme::ICON_PAD);
+        if theme::icon_button(ui, ic::HEART, ICON, t.liked, tr(pt, "Curtir", "Like")).clicked() {
             app.music.toggle_like(t.id);
         }
         let edit = tr(pt, "Editar música e capa", "Edit song and cover");
-        if !t.missing && theme::icon_button(ui, ic::PENCIL_SIMPLE, 20.0, false, edit).clicked() {
+        if !t.missing && theme::icon_button(ui, ic::PENCIL_SIMPLE, ICON, false, edit).clicked() {
             app.open_tag_editor(t.path.clone());
         }
-        if playing && theme::icon_button(ui, ic::ARROWS_OUT_SIMPLE, 20.0, false, tr(pt, "Abrir em tela cheia", "Open full screen")).clicked() {
+        if playing && theme::icon_button(ui, ic::ARROWS_OUT_SIMPLE, ICON, false, tr(pt, "Abrir em tela cheia", "Open full screen")).clicked() {
             app.player_ui.fullscreen = true;
         }
     });
@@ -309,7 +324,7 @@ fn song_actions(app: &mut App, ui: &mut Ui, card: &widgets::CardClick, t: &Track
     let b = ui.interact(at, r.id.with("editar"), Sense::click());
     let fill = Color32::from_black_alpha(if b.hovered() { 220 } else { 170 });
     ui.painter().circle_filled(at.center(), 16.0, fill);
-    ui.painter().text(at.center(), egui::Align2::CENTER_CENTER, ic::PENCIL_SIMPLE, egui::FontId::proportional(17.0), Color32::WHITE);
+    theme::paint_icon(ui.painter(), at.center(), ic::PENCIL_SIMPLE, egui::FontId::proportional(17.0), Color32::WHITE);
     b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     b.on_hover_text(tip).clicked()
 }
@@ -464,32 +479,14 @@ fn shortcut(ui: &mut egui::Ui, label: &str) -> bool {
 }
 
 fn render_recents(app: &mut App, ui: &mut egui::Ui, recents: &[HistoryEntry]) {
+    let pt = app.config.lang == Lang::Pt;
     theme::card_frame().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 2.0;
         for entry in recents {
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("\u{e3d0}").color(theme::text()))
-                            .fill(theme::bg_card())
-                            .min_size(egui::vec2(28.0, 24.0)),
-                    )
-                    .clicked()
-                {
-                    app.open_media(&entry.file_path);
-                }
-                ui.label(
-                    egui::RichText::new(crate::ui::music_tab::short_link(&entry.title))
-                        .color(theme::text()),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(&entry.created_at)
-                            .color(theme::text_faint())
-                            .size(12.0),
-                    );
-                });
-            });
-            ui.separator();
+            if theme::list_row(ui, ic::PLAY, &entry.title, &widgets::when(&entry.created_at, pt)).clicked() {
+                app.open_media(&entry.file_path);
+            }
         }
     });
 }
