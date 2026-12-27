@@ -35,15 +35,15 @@ pub fn all_commands(pt: bool) -> Vec<(String, Cmd)> {
     let go = |icon: &str, name: &str, tab: Tab| (format!("{}  {}", icon, name), Cmd::Go(tab));
     let mut cmds = vec![
         go("\u{e2c2}", if pt { "Início" } else { "Home" }, Tab::Home),
-        go("\u{e340}", if pt { "Baixar Música" } else { "Download Music" }, Tab::Music),
-        go("\u{e8c2}", if pt { "Baixar Vídeo" } else { "Download Video" }, Tab::Video),
+        go("\u{e340}", if pt { "Baixar música" } else { "Download music" }, Tab::Music),
+        go("\u{e8c2}", if pt { "Baixar vídeo" } else { "Download video" }, Tab::Video),
         go("\u{e83c}", "Converter", Tab::Converter),
         go("\u{e198}", if pt { "Fila de downloads" } else { "Download queue" }, Tab::Queue),
         go(ic::MUSIC_NOTES, if pt { "Músicas" } else { "Songs" }, Tab::Songs),
         go(ic::HEART, if pt { "Curtidas" } else { "Liked" }, Tab::Liked),
         go(ic::PLAYLIST, "Playlists", Tab::Playlists),
         go("\u{e24a}", if pt { "Pastas" } else { "Folders" }, Tab::Folders),
-        go("\u{e26e}", if pt { "Sincronizar Jogos" } else { "Sync to Games" }, Tab::Games),
+        go("\u{e26e}", if pt { "Sincronizar jogos" } else { "Sync to games" }, Tab::Games),
         go("\u{e1aa}", if pt { "Nuvem" } else { "Cloud" }, Tab::Cloud),
         go("\u{e67e}", if pt { "Conquistas" } else { "Achievements" }, Tab::Achievements),
         go("\u{e272}", if pt { "Configurações" } else { "Settings" }, Tab::Settings),
@@ -66,7 +66,7 @@ pub fn all_commands(pt: bool) -> Vec<(String, Cmd)> {
             Cmd::ClearTemp,
         ),
         (format!("{}  Mini player", ic::PICTURE_IN_PICTURE), Cmd::Mini),
-        (format!("{}  {}", ic::SPARKLE, if pt { "Novidades desta versão" } else { "What's new" }), Cmd::News),
+        (format!("{}  {}", ic::NEWSPAPER, if pt { "Novidades desta versão" } else { "What's new" }), Cmd::News),
         (format!("{}  {}", ic::CHECK_SQUARE, if pt { "Pendências da biblioteca" } else { "Library to-dos" }), Cmd::Care),
     ];
     cmds.retain(|(_, cmd)| match cmd {
@@ -282,7 +282,7 @@ fn row(app: &mut App, ui: &mut Ui, h: &Hit, selected: bool) -> egui::Response {
     let y = if h.sub.is_empty() { cy - g.size().y / 2.0 } else { cy - 18.0 };
     ui.painter().galley(pos2(x, y), g, theme::text());
     if !h.sub.is_empty() {
-        let g = theme::elided(ui.painter(), &h.sub, FontId::proportional(12.5), theme::text_muted(), w);
+        let g = theme::elided(ui.painter(), &h.sub, FontId::proportional(12.0), theme::text_muted(), w);
         ui.painter().galley(pos2(x, cy + 1.0), g, theme::text_muted());
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &h.title));

@@ -11,9 +11,9 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui,
         s.nav_games,
         if pt {
-            "Insere as músicas baixadas na pasta que o jogo lê como rádio personalizado."
+            "Toque suas músicas baixadas na rádio do jogo."
         } else {
-            "Drops your downloaded music into the folder the game reads as a custom radio."
+            "Play your downloaded songs on the in-game radio."
         },
     );
     ui.add_space(20.0);
@@ -64,7 +64,7 @@ fn render_game_grid(app: &mut App, ui: &mut egui::Ui, pt: bool) {
 
 fn render_gtav(app: &mut App, ui: &mut egui::Ui, pt: bool) {
     if ui
-        .add(theme::ghost_button(if pt { "← Jogos" } else { "← Games" }))
+        .add(theme::ghost_button(if pt { "\u{e058}  Jogos" } else { "\u{e058}  Games" }))
         .clicked()
     {
         app.selected_game = None;
@@ -78,9 +78,9 @@ fn render_gtav(app: &mut App, ui: &mut egui::Ui, pt: bool) {
         theme::card_frame().show(ui, |ui| {
             ui.label(
                 egui::RichText::new(if pt {
-                    "Nenhuma música baixada ainda. Baixe músicas na aba \"Baixar Música\"."
+                    "Nenhuma música baixada ainda. Baixe músicas em \"Baixar música\"."
                 } else {
-                    "No downloaded music yet. Grab some in the \"Download Music\" tab."
+                    "No downloaded music yet. Grab some in \"Download music\"."
                 })
                 .color(theme::text_muted())
                 .size(13.0),
@@ -123,7 +123,7 @@ fn render_gtav(app: &mut App, ui: &mut egui::Ui, pt: bool) {
             .show(ui, |ui| {
                 for e in &history {
                     let mut checked = app.game_sync_selected.contains(&e.id);
-                    let label = format!("{}  ·  {}", e.title, e.format.to_uppercase());
+                    let label = format!("{} ({})", e.title, e.format.to_uppercase());
                     if theme::check(ui, &mut checked, &label).changed() {
                         if checked {
                             app.game_sync_selected.insert(e.id);
@@ -147,16 +147,16 @@ fn render_gtav(app: &mut App, ui: &mut egui::Ui, pt: bool) {
         );
         ui.label(
             egui::RichText::new(if pt {
-                "No GTA V, vá em Configurações → Áudio e clique em \"Realizar busca completa por \
+                "No GTA V, vá em Configurações, Áudio, e clique em \"Realizar busca completa por \
                  música\" para o rádio indexar as faixas. Depois, sintonize a estação \"Self Radio\" \
                  na roda de rádios (nas Configurações de Áudio ela pode aparecer como \"Media \
-                 Player\"). Só toca MP3/M4A/AAC/WMA — formatos como OPUS são convertidos para MP3 \
+                 Player\"). Só toca MP3, M4A, AAC e WMA; formatos como OPUS são convertidos para MP3 \
                  automaticamente na sincronização."
             } else {
-                "In GTA V, open Settings → Audio and click \"Perform full music scan\" so the radio \
+                "In GTA V, open Settings, Audio, and click \"Perform full music scan\" so the radio \
                  indexes the tracks. Then tune in to the \"Self Radio\" station in the radio wheel \
                  (in the Audio settings it may show as \"Media Player\"). It only plays \
-                 MP3/M4A/AAC/WMA — formats like OPUS are converted to MP3 automatically on sync."
+                 MP3, M4A, AAC and WMA; formats like OPUS are converted to MP3 automatically on sync."
             })
             .color(theme::text_muted())
             .size(12.0),
@@ -312,10 +312,10 @@ fn sync_gtav_flow(app: &mut App, files: Vec<std::path::PathBuf>) {
         let ok = copied + converted;
         let summary = if pt {
             format!(
-                "GTA V: {} copiada(s), {} convertida(s){}",
+                "GTA V: copiadas {}, convertidas {}{}",
                 copied,
                 converted,
-                if failed > 0 { format!(", {} falhou(ram)", failed) } else { String::new() }
+                if failed > 0 { format!(", falhas {}", failed) } else { String::new() }
             )
         } else {
             format!(

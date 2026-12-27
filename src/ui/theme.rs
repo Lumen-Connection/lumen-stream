@@ -350,11 +350,17 @@ pub fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
     egui::Modal::new(id).frame(frame)
 }
 
+/// Contorno do cartão só onde a cor dele não basta para separá-lo do fundo (alto
+/// contraste e temas quase planos). O traço invisível mantém o tamanho.
+fn card_line() -> Color32 {
+    if palettes::contrast(bg_app(), bg_card()) < 1.08 { border() } else { Color32::TRANSPARENT }
+}
+
 pub fn card_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(bg_card())
         .corner_radius(CornerRadius::same(card_rounding()))
-        .stroke(Stroke::new(1.0_f32, border()))
+        .stroke(Stroke::new(1.0_f32, card_line()))
         .inner_margin(egui::Margin::same(CARD_MARGIN as i8))
 }
 
@@ -393,7 +399,7 @@ pub fn list_row(ui: &mut egui::Ui, icon: &str, label: &str, detail: &str) -> egu
 }
 
 pub fn accent_button(label: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(label).font(bold_id(14.5)).color(on_accent()))
+    egui::Button::new(RichText::new(label).font(bold_id(14.0)).color(on_accent()))
         .fill(accent())
         // Contorno da cor do fundo: sem ele o botão sai 2 px mais baixo que o vizinho.
         .stroke(Stroke::new(1.0_f32, accent()))
@@ -401,18 +407,23 @@ pub fn accent_button(label: &str) -> egui::Button<'static> {
 }
 
 pub fn ghost_button(label: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(label).color(text()).size(14.5))
+    egui::Button::new(RichText::new(label).color(text()).size(14.0))
         .fill(bg_card_hover())
-        .stroke(Stroke::new(1.0_f32, border()))
+        .stroke(Stroke::new(1.0_f32, bg_card_hover()))
         .corner_radius(CornerRadius::same(widget_rounding()))
+}
+
+/// Fundo do que está escolhido. Neutro: a cor de destaque fica para a ação principal.
+pub fn bg_selected() -> Color32 {
+    palettes::mix(bg_card(), text(), 0.20)
 }
 
 /// Botão de opção (idioma, formato, filtro): preenchido quando escolhido.
 pub fn choice(label: impl Into<String>, selected: bool) -> egui::Button<'static> {
     let (fill, fg, line) = if selected {
-        (accent(), on_accent(), accent())
+        (bg_selected(), text(), if card_line() == Color32::TRANSPARENT { bg_selected() } else { text_muted() })
     } else {
-        (bg_input(), text(), border())
+        (bg_input(), text_muted(), border())
     };
     egui::Button::new(RichText::new(label).color(fg).size(14.0))
         .fill(fill)
@@ -470,7 +481,7 @@ pub fn color_button(ui: &mut egui::Ui, color: &mut Color32) -> egui::Response {
 
 /// Rótulo pequeno que abre uma seção dentro de um cartão.
 pub fn section_label(ui: &mut egui::Ui, s: &str) {
-    ui.label(RichText::new(s).font(bold_id(12.5)).color(text_muted()));
+    ui.label(RichText::new(s).font(bold_id(12.0)).color(text_muted()));
 }
 
 /// Espaços do app, em passos de 4. Margem ou vão novo sai daqui, não de um número solto.
@@ -553,24 +564,18 @@ pub fn nav_item(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> e
         ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click());
     let on = resp.hovered() || resp.has_focus();
     let bg = match (selected, on) {
-        (true, _) => accent_soft(),
+        (true, _) => bg_selected(),
         (_, true) => bg_card_hover(),
         _ => Color32::TRANSPARENT,
     };
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, CornerRadius::same(widget_rounding()), bg);
 
-    let fg = if selected {
-        accent_text()
-    } else if on {
-        text()
-    } else {
-        text_muted()
-    };
+    let fg = if selected || on { text() } else { text_muted() };
     let family = if selected { fill_family() } else { FontFamily::Proportional };
     paint_icon(&painter, egui::pos2(rect.min.x + 20.0, rect.center().y), icon, FontId::new(18.0, family), fg);
-    let font = if selected { bold_id(14.5) } else { FontId::proportional(14.5) };
-    let galley = elided(&painter, label, font, fg, rect.width() - 48.0);
+    // O peso não muda ao escolher: o texto mudaria de largura.
+    let galley = elided(&painter, label, FontId::proportional(14.0), fg, rect.width() - 48.0);
     let y = rect.center().y - galley.size().y / 2.0;
     painter.galley(egui::pos2(rect.min.x + 40.0, y), galley, fg);
     resp.widget_info(|| {

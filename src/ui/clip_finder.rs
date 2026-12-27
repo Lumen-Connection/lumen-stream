@@ -112,9 +112,9 @@ pub fn tick(app: &mut App) {
         let n = app.music.trim_clips((app.config.clip_limit_gb as u64) << 30, &clip.path);
         if n > 0 {
             let text = if pt(app) {
-                format!("Para abrir espaço, {n} clipe(s) antigo(s) foram para a Lixeira")
+                format!("Para abrir espaço, foram para a Lixeira os clipes mais antigos: {n}")
             } else {
-                format!("To make room, {n} old video(s) went to the Recycle Bin")
+                format!("To make room, the oldest videos went to the Recycle Bin: {n}")
             };
             app.toast(text, false);
         }
@@ -344,14 +344,14 @@ fn result_row(ui: &mut Ui, p: bool, v: &Found, act: &mut Option<Act>) {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add(egui::Label::new(&v.title).truncate()).on_hover_text(&v.title);
                 let kind = match v.kind {
-                    Kind::Clip => tr(p, " · clipe", " · music video"),
+                    Kind::Clip => tr(p, ", clipe", ", music video"),
                     Kind::Unknown => "",
-                    Kind::Live => tr(p, " · ao vivo", " · live"),
-                    Kind::Lyrics => tr(p, " · com letra", " · lyrics"),
-                    Kind::Still => tr(p, " · só a capa", " · cover only"),
+                    Kind::Live => tr(p, ", ao vivo", ", live"),
+                    Kind::Lyrics => tr(p, ", com letra", ", lyrics"),
+                    Kind::Still => tr(p, ", só a capa", ", cover only"),
                 };
-                let info = format!("{} · {}{kind}", widgets::clock(v.duration_ms.max(0) as u64), v.channel);
-                ui.add(egui::Label::new(RichText::new(info).size(12.5).color(theme::text_muted())).truncate());
+                let info = format!("{}, {}{kind}", widgets::clock(v.duration_ms.max(0) as u64), v.channel);
+                ui.add(egui::Label::new(RichText::new(info).size(12.0).color(theme::text_muted())).truncate());
             });
         });
         if theme::icon_button(ui, ic::ARROW_SQUARE_OUT, 17.0, false, tr(p, "Ver no navegador", "Watch in the browser")).clicked() {

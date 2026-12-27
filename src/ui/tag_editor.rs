@@ -234,7 +234,7 @@ fn fields(ui: &mut Ui, ed: &mut TagEditState, p: bool, act: &mut Option<Act>) {
 pub fn field(ui: &mut Ui, label: &str, value: &mut String) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
-        let l = ui.label(RichText::new(label).size(12.5).color(theme::text_muted()));
+        let l = ui.label(RichText::new(label).size(12.0).color(theme::text_muted()));
         ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY).margin(vec2(10.0, 7.0)))
             .labelled_by(l.id);
     });
@@ -284,7 +284,7 @@ fn framing(ui: &mut Ui, ed: &mut TagEditState, p: bool) -> Option<Act> {
     ui.vertical_centered(|ui| {
         ui.label(theme::title(tr(p, "Enquadrar a capa", "Frame the cover"), 19.0));
         let hint = tr(p, "Arraste para posicionar e role para aproximar.", "Drag to position, scroll to zoom.");
-        ui.label(RichText::new(hint).size(12.5).color(theme::text_muted()));
+        ui.label(RichText::new(hint).size(12.0).color(theme::text_muted()));
         // Cabe também na janela mínima.
         let side = (ui.ctx().content_rect().height() - 270.0).clamp(180.0, 360.0);
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());

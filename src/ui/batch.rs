@@ -405,7 +405,9 @@ fn cover(ui: &mut Ui, ed: &mut Edit, p: bool, out: &mut Option<Act>) {
     if resp.clicked() | ui.add(theme::ghost_button(label).min_size(wide)).clicked() {
         *out = Some(Act::Pick);
     }
-    if ed.preview.is_some() && ui.add(theme::ghost_button(tr(p, "Manter as de hoje", "Keep current")).min_size(wide)).clicked() {
+    // O lugar fica reservado: a janela não muda de tamanho ao escolher a capa.
+    let keep = theme::ghost_button(tr(p, "Manter as de hoje", "Keep current")).min_size(wide);
+    if ui.add_visible(ed.preview.is_some(), keep).clicked() {
         *out = Some(Act::Keep);
     }
 }
@@ -413,7 +415,7 @@ fn cover(ui: &mut Ui, ed: &mut Edit, p: bool, out: &mut Option<Act>) {
 fn line(ui: &mut Ui, label: &str, f: &mut Field, p: bool) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
-        let l = ui.label(RichText::new(label).size(12.5).color(theme::text_muted()));
+        let l = ui.label(RichText::new(label).size(12.0).color(theme::text_muted()));
         let hint = if f.mixed { tr(p, "Valores diferentes", "Different values") } else { "" };
         ui.add(egui::TextEdit::singleline(&mut f.value).hint_text(hint).desired_width(f32::INFINITY).margin(vec2(10.0, 7.0)))
             .labelled_by(l.id);
@@ -479,7 +481,7 @@ fn clean_row(ui: &mut Ui, r: &mut Row) {
     let x = row.cursor().min.x + 4.0;
     let name = |(t, a): &(String, String)| if a.is_empty() { t.clone() } else { format!("{t} — {a}") };
     let w = rect.max.x - x - 10.0;
-    let old = theme::elided(ui.painter(), &name(&r.old), FontId::proportional(12.5), theme::text_muted(), w);
+    let old = theme::elided(ui.painter(), &name(&r.old), FontId::proportional(12.0), theme::text_muted(), w);
     ui.painter().galley(pos2(x, rect.min.y + 2.0), old, theme::text_muted());
     let fg = if r.on { theme::text() } else { theme::text_faint() };
     let new = theme::elided(ui.painter(), &name(&r.new), theme::bold_id(14.0), fg, w);

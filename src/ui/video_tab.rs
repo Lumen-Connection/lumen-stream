@@ -17,20 +17,13 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
         let cw = ui.available_width();
         ui.set_min_width(cw);
         ui.set_max_width(cw);
-        ui.label(
-            egui::RichText::new(s.video_link)
-                .color(theme::text_muted())
-                .size(12.0)
-                .family(theme::bold()),
-        );
-        ui.add_space(8.0);
         ui.horizontal(|ui| {
             // Reserva "Colar" + "Baixar" antes de dimensionar o campo.
             let field_w = (ui.available_width() - 181.0).max(80.0);
             let resp = ui.add_sized(
                 egui::vec2(field_w, 40.0),
                 egui::TextEdit::singleline(&mut app.video_url)
-                    .hint_text("https://...")
+                    .hint_text(s.video_link)
                     .text_color(theme::text())
                     .margin(egui::vec2(12.0, 10.0)),
             );
@@ -38,11 +31,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
                 submit = true;
             }
             if ui
-                .add(
-                    egui::Button::new(egui::RichText::new("\u{e198}").color(theme::text()))
-                        .fill(theme::bg_card())
-                        .min_size(egui::vec2(40.0, 40.0)),
-                )
+                .add(theme::ghost_button("\u{e198}").min_size(egui::vec2(40.0, 40.0)))
                 .on_hover_text(if app.config.lang == crate::ui::i18n::Lang::Pt { "Colar" } else { "Paste" })
                 .clicked()
             {
@@ -61,13 +50,7 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
         // estreita eles passam para a linha de baixo em vez de sair pela borda.
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add(
-                    egui::Button::new(
-                        egui::RichText::new(s.transcribe).color(theme::text()).size(14.0),
-                    )
-                    .fill(theme::accent_soft())
-                    .min_size(egui::vec2(150.0, 36.0)),
-                )
+                .add(theme::ghost_button(s.transcribe))
                 .clicked()
             {
                 transcribe = true;
@@ -91,9 +74,6 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
                 && ui.add(theme::ghost_button(s.repeat_last)).clicked()
             {
                 app.repeat_last_download();
-            }
-            if ui.add(theme::ghost_button(s.btn_clear_temp)).clicked() {
-                app.clear_temp_files_toast();
             }
         });
     });

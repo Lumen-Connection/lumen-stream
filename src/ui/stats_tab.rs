@@ -90,9 +90,9 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         card(left, |ui| {
             section(ui, if pt { "Resumo" } else { "Summary" });
             kv(ui, if pt { "Total de downloads" } else { "Total downloads" }, total.to_string());
-            kv(ui, if pt { "Músicas" } else { "Music" }, format!("{} · {}", mc, fmt(ms)));
-            kv(ui, if pt { "Vídeos" } else { "Videos" }, format!("{} · {}", vc, fmt(vs)));
-            kv(ui, if pt { "Conversões" } else { "Conversions" }, format!("{} · {}", cc, fmt(cs)));
+            kv(ui, if pt { "Músicas" } else { "Music" }, format!("{} ({})", mc, fmt(ms)));
+            kv(ui, if pt { "Vídeos" } else { "Videos" }, format!("{} ({})", vc, fmt(vs)));
+            kv(ui, if pt { "Conversões" } else { "Conversions" }, format!("{} ({})", cc, fmt(cs)));
             kv(ui, if pt { "Transcrições" } else { "Transcripts" }, tx.to_string());
             kv(ui, if pt { "Espaço total" } else { "Total size" }, fmt(total_size));
             kv(ui, if pt { "Tamanho médio" } else { "Average size" }, fmt(avg));

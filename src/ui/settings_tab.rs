@@ -137,8 +137,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         );
         ui.add_space(8.0);
         let mut auto = app.config.auto_ui_scale;
-        if ui
-            .checkbox(
+        if theme::check(ui, 
                 &mut auto,
                 if pt {
                     "Escala automática (conforme o monitor)"
@@ -179,8 +178,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         });
         ui.add_space(6.0);
         let mut hc = app.config.high_contrast;
-        if ui
-            .checkbox(&mut hc, if pt { "Alto contraste" } else { "High contrast" })
+        if theme::check(ui, &mut hc, if pt { "Alto contraste" } else { "High contrast" })
             .changed()
         {
             app.config.high_contrast = hc;
@@ -189,8 +187,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         }
         ui.add_space(6.0);
         let mut compact = app.config.compact_ui;
-        if ui
-            .checkbox(&mut compact, if pt { "Interface compacta" } else { "Compact interface" })
+        if theme::check(ui, &mut compact, if pt { "Interface compacta" } else { "Compact interface" })
             .changed()
         {
             app.config.compact_ui = compact;
@@ -198,8 +195,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             *changed = true;
         }
         ui.add_space(6.0);
-        if ui
-            .checkbox(
+        if theme::check(ui, 
                 &mut app.config.confirm_delete,
                 if pt {
                     "Confirmar antes de limpar o histórico"
@@ -213,8 +209,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         }
         ui.add_space(6.0);
         let mut tr = app.config.transcribe_translate;
-        if ui
-            .checkbox(
+        if theme::check(ui, 
                 &mut tr,
                 if pt {
                     "Traduzir transcrição para inglês"
@@ -254,7 +249,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 *changed = true;
             }
             if ui
-                .add(egui::Button::new(egui::RichText::new("\u{e24a}").color(theme::on_accent())).fill(theme::accent()))
+                .add(theme::ghost_button("\u{e24a}"))
                 .clicked()
             {
                 if let Some(picked) = rfd::FileDialog::new().pick_folder() {
@@ -300,12 +295,11 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             *changed = true;
         }
         ui.label(
-            egui::RichText::new("%(title)s · %(uploader)s")
+            egui::RichText::new("%(title)s, %(uploader)s")
                 .color(theme::text_faint())
                 .size(12.0),
         );
-        if ui
-            .checkbox(
+        if theme::check(ui, 
                 &mut app.config.smart_rename,
                 if pt {
                     "Limpar nome automaticamente ([Official Video], - Topic…)"
@@ -361,8 +355,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         }
         ui.add_space(10.0);
 
-        if ui
-            .checkbox(&mut app.config.notify_on_complete, s.settings_notify)
+        if theme::check(ui, &mut app.config.notify_on_complete, s.settings_notify)
             .changed()
         {
             *changed = true;
@@ -390,8 +383,7 @@ fn card_organize(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             }
         });
         ui.add_space(10.0);
-        if ui
-            .checkbox(&mut app.config.copy_to_cloud, s.settings_cloud_copy)
+        if theme::check(ui, &mut app.config.copy_to_cloud, s.settings_cloud_copy)
             .changed()
         {
             *changed = true;
@@ -410,7 +402,7 @@ fn card_organize(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                     *changed = true;
                 }
                 if ui
-                    .add(egui::Button::new(egui::RichText::new("\u{e24a}").color(theme::on_accent())).fill(theme::accent()))
+                    .add(theme::ghost_button("\u{e24a}"))
                     .clicked()
                 {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
@@ -490,9 +482,9 @@ fn card_convert_engine(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 if pt { "Rust puro (leve)" } else { "Pure Rust (light)" },
                 true,
                 if pt {
-                    "Sempre disponível · fidelidade básica".to_string()
+                    "Sempre disponível, fidelidade básica".to_string()
                 } else {
-                    "Always available · basic fidelity".to_string()
+                    "Always available, basic fidelity".to_string()
                 },
             ),
         ];
@@ -500,22 +492,7 @@ fn card_convert_engine(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         for (eng, label, available, detail) in options {
             let selected = app.config.convert_engine == eng;
             ui.horizontal(|ui| {
-                let fill = if selected {
-                    theme::accent_soft()
-                } else {
-                    theme::bg_card()
-                };
-                let txt_color = if available {
-                    theme::text()
-                } else {
-                    theme::text_faint()
-                };
-                let mark = if selected { "●  " } else { "○  " };
-                let btn = egui::Button::new(
-                    egui::RichText::new(format!("{}{}", mark, label)).color(txt_color),
-                )
-                .fill(fill)
-                .min_size(egui::vec2(160.0, 30.0));
+                let btn = theme::choice(label, selected).min_size(egui::vec2(160.0, 34.0));
                 if ui.add_enabled(available, btn).clicked() && !selected {
                     app.config.convert_engine = eng;
                     *changed = true;
@@ -588,7 +565,7 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         let running = status == UpdateStatus::Running;
 
         ui.horizontal(|ui| {
-            let btn = theme::accent_button(s.settings_update).min_size(egui::vec2(180.0, 40.0));
+            let btn = theme::ghost_button(s.settings_update).min_size(egui::vec2(180.0, 40.0));
             if ui.add_enabled(!running, btn).clicked() {
                 start_update(app);
             }
@@ -644,7 +621,7 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.separator();
         ui.add_space(6.0);
         ui.label(
-            egui::RichText::new(if pt { "Cache & dados" } else { "Cache & data" })
+            egui::RichText::new(if pt { "Arquivos" } else { "Files" })
                 .color(theme::text_muted())
                 .size(12.0)
                 .family(theme::bold()),
@@ -652,20 +629,16 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add(theme::ghost_button(if pt {
-                    "\u{ec54} Limpar temporários"
-                } else {
-                    "\u{ec54} Clear temp files"
-                }))
+                .add(theme::ghost_button(s.btn_clear_temp))
                 .clicked()
             {
                 do_clear = true;
             }
             if ui
                 .add(theme::ghost_button(if pt {
-                    "\u{e390} Arquivar antigos (>30d)"
+                    "\u{e390}  Arquivar os de mais de 30 dias"
                 } else {
-                    "\u{e390} Archive old (>30d)"
+                    "\u{e390}  Archive older than 30 days"
                 }))
                 .clicked()
             {
@@ -693,13 +666,12 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             }
         });
         ui.add_space(8.0);
-        if ui
-            .checkbox(
+        if theme::check(ui, 
                 &mut app.config.auto_retry,
                 if pt {
-                    "Re-tentar downloads automaticamente em falha de rede"
+                    "Tentar de novo quando a rede falhar"
                 } else {
-                    "Auto-retry downloads on network failure"
+                    "Try again when the network fails"
                 },
             )
             .changed()
@@ -715,9 +687,9 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         let n = app.archive_old(30);
         app.toast(
             if pt {
-                format!("{} arquivo(s) arquivado(s) em /Arquivo", n)
+                format!("Arquivos movidos para a pasta Arquivo: {}", n)
             } else {
-                format!("{} file(s) archived to /Arquivo", n)
+                format!("Files moved to the Arquivo folder: {}", n)
             },
             false,
         );

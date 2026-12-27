@@ -1,3 +1,5 @@
+use egui_phosphor::regular as ic;
+
 use crate::app::{App, MediaType};
 use crate::db::database::HistoryEntry;
 use crate::ui::theme;
@@ -197,7 +199,7 @@ pub fn render(
         });
     } else if app.config.history_grid {
         let tt = |p: &'static str, e: &'static str| if pt { p } else { e };
-        theme::card_frame().show(ui, |ui| {
+        ui.scope(|ui| {
             // Sem ScrollArea aninhado: ele cortaria a grade ao rolar a página até o
             // fim. set_width fixa a largura ao container (min preenche, max impede as
             // colunas de extrapolar a margem) — o limite que o ScrollArea dava antes.
@@ -210,8 +212,7 @@ pub fn render(
                                 let ui = &mut c[k];
                                 egui::Frame::NONE
                                     .fill(theme::bg_card())
-                                    .stroke(egui::Stroke::new(1.0_f32, theme::border()))
-                                    .corner_radius(egui::CornerRadius::same(8))
+                                    .corner_radius(egui::CornerRadius::same(theme::card_rounding()))
                                     .inner_margin(egui::Margin::same(10))
                                     .show(ui, |ui| {
                                         let cw = ui.available_width();
@@ -330,26 +331,10 @@ pub fn render(
                                                         entry.file_path.clone(),
                                                     ));
                                                 }
-                                                let star = if entry.favorite { "★" } else { "☆" };
-                                                let star_col = if entry.favorite {
-                                                    theme::accent()
-                                                } else {
-                                                    theme::text_faint()
-                                                };
-                                                if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            egui::RichText::new(star).color(star_col),
-                                                        )
-                                                        .fill(theme::bg_card())
-                                                        .min_size(egui::vec2(30.0, 26.0)),
-                                                    )
-                                                    .on_hover_text(tt("Favoritar", "Favorite"))
-                                                    .clicked()
-                                                {
+                                                if theme::icon_button(ui, ic::STAR, 16.0, entry.favorite, tt("Favoritar", "Favorite")).clicked() {
                                                     app.db.toggle_favorite(entry.id);
                                                 }
-                                                ui.menu_button("\u{e208}", |ui| {
+                                                egui::Popup::menu(&theme::icon_button(ui, ic::DOTS_THREE_VERTICAL, 16.0, false, tt("Mais", "More"))).show(|ui| {
                                                     if let Some(mt) = redownload_as {
                                                         if ui.button(tt("\u{e036}  Baixar de novo", "\u{e036}  Download again")).clicked() {
                                                             app.start_url_download(entry.url.clone(), mt);
@@ -360,7 +345,7 @@ pub fn render(
                                                         app.verify_file(entry.file_path.clone());
                                                         ui.close();
                                                     }
-                                                    if ui.button(tt("ℹ  Ver metadados", "ℹ  View metadata")).clicked() {
+                                                    if ui.button(tt("\u{e2ce}  Ver metadados", "\u{e2ce}  View metadata")).clicked() {
                                                         app.show_metadata(entry.file_path.clone());
                                                         ui.close();
                                                     }
@@ -421,7 +406,7 @@ pub fn render(
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.set_min_width(w);
-                            ui.label(egui::RichText::new(txt).color(theme::accent_text()).family(theme::bold()));
+                            ui.label(egui::RichText::new(txt).color(theme::text_muted()).family(theme::bold()));
                         },
                     );
                 };
@@ -457,22 +442,7 @@ pub fn render(
                                                     app.selected.remove(&entry.id);
                                                 }
                                             }
-                                            let star = if entry.favorite { "★" } else { "☆" };
-                                            let star_col = if entry.favorite {
-                                                theme::accent()
-                                            } else {
-                                                theme::text_faint()
-                                            };
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        egui::RichText::new(star).color(star_col),
-                                                    )
-                                                    .fill(egui::Color32::TRANSPARENT)
-                                                    .min_size(egui::vec2(22.0, 22.0)),
-                                                )
-                                                .clicked()
-                                            {
+                                            if theme::icon_button(ui, ic::STAR, 16.0, entry.favorite, tt("Favoritar", "Favorite")).clicked() {
                                                 app.db.toggle_favorite(entry.id);
                                             }
                                             if is_recent(&entry.created_at) {
@@ -546,7 +516,7 @@ pub fn render(
                                                 entry.format.as_str(),
                                                 "mp3" | "m4a" | "flac" | "opus" | "ogg" | "wav" | "aac"
                                             );
-                                            ui.menu_button("\u{e208}", |ui| {
+                                            egui::Popup::menu(&theme::icon_button(ui, ic::DOTS_THREE_VERTICAL, 16.0, false, tt("Mais", "More"))).show(|ui| {
                                                 if let Some(mt) = redownload_as {
                                                     if ui.button(tt("\u{e036}  Baixar de novo", "\u{e036}  Download again")).clicked() {
                                                         app.start_url_download(entry.url.clone(), mt);
@@ -557,7 +527,7 @@ pub fn render(
                                                     app.verify_file(entry.file_path.clone());
                                                     ui.close();
                                                 }
-                                                if ui.button(tt("ℹ  Ver metadados", "ℹ  View metadata")).clicked() {
+                                                if ui.button(tt("\u{e2ce}  Ver metadados", "\u{e2ce}  View metadata")).clicked() {
                                                     app.show_metadata(entry.file_path.clone());
                                                     ui.close();
                                                 }
@@ -684,11 +654,5 @@ fn is_recent(created_at: &str) -> bool {
 }
 
 fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> bool {
-    ui.add(
-        egui::Button::new(egui::RichText::new(icon).color(theme::text()))
-            .fill(theme::bg_card())
-            .min_size(egui::vec2(30.0, 26.0)),
-    )
-    .on_hover_text(tooltip)
-    .clicked()
+    theme::icon_button(ui, icon, 16.0, false, tooltip).clicked()
 }

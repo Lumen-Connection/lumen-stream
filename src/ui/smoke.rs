@@ -1272,7 +1272,7 @@ fn what_was_found_online_is_checked_before_it_is_saved() {
     h.app.lib.care.review = true;
     h.size = vec2(700.0, 450.0);
     h.overflows();
-    assert!(has(&h.frame(vec![]), "Álbum: Disco certo · Ano: 1999 · 1 crédito"));
+    assert!(has(&h.frame(vec![]), "Álbum: Disco certo, Ano: 1999, 1 crédito"));
     let at = h.find("Gravar em 1");
     h.click(at, PointerButton::Primary);
     h.settle();

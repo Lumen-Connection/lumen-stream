@@ -725,9 +725,9 @@ impl App {
         if bytes == 0 && disk == 0 {
             self.toast(
                 if pt {
-                    "A gravação ainda não começou — aguarde o tamanho começar a subir."
+                    "A gravação ainda não começou. Aguarde o tamanho começar a subir."
                 } else {
-                    "Recording hasn't started yet — wait for the size to grow."
+                    "Recording hasn't started yet. Wait for the size to grow."
                 },
                 true,
             );
@@ -774,9 +774,9 @@ impl App {
         let n = self.clear_temp_files();
         self.toast(
             if pt {
-                format!("{} arquivo(s) temporário(s) removido(s)", n)
+                format!("Arquivos temporários removidos: {}", n)
             } else {
-                format!("{} temp file(s) removed", n)
+                format!("Temp files removed: {}", n)
             },
             false,
         );
@@ -1380,9 +1380,9 @@ impl App {
             let (msg, err) = match res {
                 Ok(n) => (
                     if pt {
-                        format!("\u{e184} {} arquivo(s) exportado(s)", n)
+                        format!("\u{e184} Arquivos exportados: {}", n)
                     } else {
-                        format!("\u{e184} {} file(s) exported", n)
+                        format!("\u{e184} Files exported: {}", n)
                     },
                     false,
                 ),

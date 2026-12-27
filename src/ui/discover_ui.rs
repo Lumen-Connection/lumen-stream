@@ -125,7 +125,7 @@ fn mood_dialog(app: &mut App, ctx: &egui::Context) {
                 let l = ui.label(RichText::new(name).font(theme::bold_id(14.0)));
                 ui.spacing_mut().slider_width = ui.available_width() - 60.0;
                 ui.add(egui::Slider::new(v, range).show_value(number)).labelled_by(l.id);
-                ui.label(RichText::new(format!("{a}  →  {b}")).size(12.5).color(theme::text_muted()));
+                ui.label(RichText::new(format!("{a}  →  {b}")).size(12.0).color(theme::text_muted()));
             };
             slider(ui, &mut set.energy, 0..=100, tr(p, "Energia", "Energy"), tr(p, "suave", "soft"), tr(p, "intensa", "intense"), false);
             slider(ui, &mut set.bpm, 60..=180, tr(p, "Ritmo (BPM)", "Tempo (BPM)"), tr(p, "lento", "slow"), tr(p, "rápido", "fast"), true);
@@ -300,7 +300,7 @@ pub fn this_time_banner(app: &mut App, ui: &mut Ui) {
                 }
             }
             ui.vertical(|ui| {
-                ui.add(egui::Label::new(RichText::new(format!("{}  {title}", ic::CLOCK_COUNTER_CLOCKWISE)).font(theme::bold_id(15.0))).truncate());
+                ui.add(egui::Label::new(RichText::new(format!("{}  {title}", ic::CLOCK_COUNTER_CLOCKWISE)).font(theme::bold_id(14.0))).truncate());
                 if ui.add(theme::ghost_button(tr(p, "Ouvir de novo", "Play again"))).clicked() {
                     app.music.play_all(ids.clone(), &title);
                 }

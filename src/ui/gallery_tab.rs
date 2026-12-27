@@ -73,7 +73,7 @@ pub fn render_images(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
 
     // Grade no mesmo padrão do histórico de downloads (sem ScrollArea aninhado:
     // set_width prende a largura ao container e evita cortar ao rolar a página).
-    theme::card_frame().show(ui, |ui| {
+    ui.scope(|ui| {
         let avail = ui.available_width();
         ui.set_width(avail);
         let cols = (((avail + 12.0) / 220.0).floor() as usize).max(1);
@@ -83,8 +83,7 @@ pub fn render_images(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
                     let ui = &mut c[k];
                     egui::Frame::NONE
                         .fill(theme::bg_card())
-                        .stroke(egui::Stroke::new(1.0_f32, theme::border()))
-                        .corner_radius(egui::CornerRadius::same(8))
+                        .corner_radius(egui::CornerRadius::same(theme::card_rounding()))
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             let cw = ui.available_width();
@@ -173,13 +172,7 @@ pub fn render_images(app: &mut App, ctx: &egui::Context, ui: &mut egui::Ui) {
 }
 
 fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> bool {
-    ui.add(
-        egui::Button::new(egui::RichText::new(icon).color(theme::text()))
-            .fill(theme::bg_card())
-            .min_size(egui::vec2(30.0, 26.0)),
-    )
-    .on_hover_text(tooltip)
-    .clicked()
+    theme::icon_button(ui, icon, 16.0, false, tooltip).clicked()
 }
 
 fn collect_images(root: &std::path::Path) -> Vec<PathBuf> {

@@ -10,9 +10,9 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui,
         s.nav_cloud,
         if pt {
-            "Cópia automática dos downloads para uma pasta sincronizada (Drive, OneDrive, Dropbox…)."
+            "Copie cada download para a pasta do Google Drive, OneDrive ou Dropbox."
         } else {
-            "Automatically copy downloads to a synced folder (Drive, OneDrive, Dropbox…)."
+            "Copy every download to your Google Drive, OneDrive or Dropbox folder."
         },
     );
     ui.add_space(20.0);
@@ -30,7 +30,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
 
         ui.add_space(10.0);
         ui.label(
-            egui::RichText::new(if pt { "Pasta da nuvem:" } else { "Cloud folder:" })
+            egui::RichText::new(if pt { "Pasta da nuvem" } else { "Cloud folder" })
                 .color(theme::text_muted())
                 .size(12.0)
                 .family(theme::bold()),
@@ -41,7 +41,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             ui.spacing_mut().interact_size.y = 38.0;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let choose = if pt { "\u{e24a}  Escolher" } else { "\u{e24a}  Choose" };
-                if ui.add(theme::accent_button(choose)).clicked() {
+                if ui.add(theme::ghost_button(choose)).clicked() {
                     if let Some(picked) = rfd::FileDialog::new().pick_folder() {
                         app.config.cloud_folder = picked.to_string_lossy().to_string();
                         changed = true;
@@ -61,32 +61,10 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     theme::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.label(
-            egui::RichText::new(if pt { "Como funciona" } else { "How it works" })
-                .color(theme::text())
-                .size(14.0)
-                .family(theme::bold()),
-        );
-        ui.add_space(4.0);
-        ui.label(
             egui::RichText::new(if pt {
-                "Aponte para a pasta local que seu app do Drive/OneDrive/Dropbox sincroniza. \
-                 Cada download concluído é copiado para lá, e o próprio serviço faz o upload. \
-                 Não é preciso entrar em nenhuma conta."
+                "Onde fica a pasta de cada serviço"
             } else {
-                "Point to the local folder your Drive/OneDrive/Dropbox app syncs. \
-                 Each finished download is copied there, and the service uploads it. \
-                 You don't need to sign in."
-            })
-            .color(theme::text_muted())
-            .size(12.0),
-        );
-
-        ui.add_space(10.0);
-        ui.label(
-            egui::RichText::new(if pt {
-                "Onde fica a pasta de cada serviço:"
-            } else {
-                "Where each service's folder lives:"
+                "Where each service's folder is"
             })
             .color(theme::text_muted())
             .size(12.0)
@@ -98,13 +76,13 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.label(
-                    egui::RichText::new(format!("• {}", name))
+                    egui::RichText::new(format!("{name}:"))
                         .color(theme::text())
                         .size(12.0)
                         .family(theme::bold()),
                 );
                 ui.label(
-                    egui::RichText::new(format!("— {}", desc))
+                    egui::RichText::new(desc)
                         .color(theme::text_muted())
                         .size(12.0),
                 );
@@ -116,20 +94,18 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             bullet(
                 ui,
                 "Google Drive",
-                "instale o «Google Drive para computador»; sua pasta passa a existir no disco \
-                 G:\\Meu Drive\\… (confira a letra no Explorer).",
+                "instale o Google Drive para computador e use G:\\Meu Drive (confira a letra no Explorador).",
             );
-            bullet(ui, "OneDrive", "já vem no Windows; use C:\\Users\\você\\OneDrive\\…");
-            bullet(ui, "Dropbox", "instale o app do Dropbox; use C:\\Users\\você\\Dropbox\\…");
+            bullet(ui, "OneDrive", "já vem no Windows. Use C:\\Users\\você\\OneDrive");
+            bullet(ui, "Dropbox", "instale o app e use C:\\Users\\você\\Dropbox");
         } else {
             bullet(
                 ui,
                 "Google Drive",
-                "install “Google Drive for desktop”; your folder shows up on drive \
-                 G:\\My Drive\\… (check the letter in Explorer).",
+                "install Google Drive for desktop and use G:\\My Drive (check the letter in Explorer).",
             );
-            bullet(ui, "OneDrive", "built into Windows; use C:\\Users\\you\\OneDrive\\…");
-            bullet(ui, "Dropbox", "install the Dropbox app; use C:\\Users\\you\\Dropbox\\…");
+            bullet(ui, "OneDrive", "built into Windows. Use C:\\Users\\you\\OneDrive");
+            bullet(ui, "Dropbox", "install the app and use C:\\Users\\you\\Dropbox");
         }
     });
 

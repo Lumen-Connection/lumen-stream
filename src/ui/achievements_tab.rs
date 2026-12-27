@@ -169,7 +169,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             ui.fonts_mut(|f| {
                 f.layout(
                     b.desc.clone(),
-                    egui::FontId::proportional(11.0),
+                    egui::FontId::proportional(12.0),
                     theme::text_faint(),
                     card_w,
                 )
@@ -198,9 +198,9 @@ const MIN_W: f32 = 150.0;
 /// `width`: também é a largura em que a descrição quebra. `desc_h`: altura reservada para a descrição, igual em todos os cards.
 fn badge_card(ui: &mut egui::Ui, b: &Badge, width: f32, desc_h: f32) {
     let (fill, brd, icon_col, name_col) = if b.unlocked {
-        (theme::accent_soft(), theme::accent(), theme::accent(), theme::text())
+        (theme::bg_card(), egui::Color32::TRANSPARENT, theme::accent_text(), theme::text())
     } else {
-        (theme::bg_card(), theme::border(), theme::text_faint(), theme::text_faint())
+        (egui::Color32::TRANSPARENT, theme::border(), theme::text_faint(), theme::text_faint())
     };
 
     egui::Frame::NONE

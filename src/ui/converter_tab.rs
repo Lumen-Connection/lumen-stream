@@ -18,31 +18,22 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let mut frames = false;
     let mut transcribe = false;
     theme::card_frame().show(ui, |ui| {
-        ui.label(
-            egui::RichText::new(s.conv_source)
-                .color(theme::text_muted())
-                .size(12.0)
-                .family(theme::bold()),
-        );
-        ui.add_space(8.0);
         // A linha já nasce com a altura do botão, para o texto ficar no meio dele.
         let row = egui::vec2(ui.available_width(), 40.0);
-        ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(s.conv_pick_hint)
-                    .color(theme::text_faint())
-                    .size(13.0),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let btn = theme::accent_button(s.conv_pick).min_size(egui::vec2(180.0, 40.0));
-                if ui.add(btn).clicked() {
-                    pick = true;
-                }
+        // O botão vem primeiro: o texto fica com o que sobra e quebra a linha se precisar.
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let btn = theme::accent_button(s.conv_pick).min_size(egui::vec2(180.0, 40.0));
+            if ui.add(btn).clicked() {
+                pick = true;
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                let hint = egui::RichText::new(s.conv_pick_hint).color(theme::text_faint()).size(13.0);
+                ui.add(egui::Label::new(hint).wrap());
             });
         });
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            if ui.add(theme::ghost_button("\u{e758}  Imagens → PDF")).clicked() {
+            if ui.add(theme::ghost_button(if app.config.lang == crate::ui::i18n::Lang::Pt { "\u{e758}  Juntar imagens em PDF" } else { "\u{e758}  Combine images into a PDF" })).clicked() {
                 multi_pdf = true;
             }
             if ui.add(theme::ghost_button(s.batch_convert)).clicked() {
@@ -174,9 +165,9 @@ fn batch_panel(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
             };
             ui.label(
                 egui::RichText::new(if pt {
-                    format!("\u{e272}  Motor: {}  ·  troque em Configurações para mais fidelidade", eng)
+                    format!("\u{e272}  Motor: {}. Troque em Configurações para mais fidelidade", eng)
                 } else {
-                    format!("\u{e272}  Engine: {}  ·  change it in Settings for higher fidelity", eng)
+                    format!("\u{e272}  Engine: {}. Change it in Settings for higher fidelity", eng)
                 })
                 .color(theme::text_faint())
                 .size(12.0),
@@ -411,7 +402,7 @@ fn song_transcript_card(app: &mut App, ui: &mut egui::Ui) {
         if let Some((title, path)) = current {
             let label = format!("{}  {}", egui_phosphor::regular::ARTICLE, say("Transcrever a que está tocando", "Transcribe what's playing"));
             ui.horizontal_wrapped(|ui| {
-                if ui.add(theme::accent_button(&label)).clicked() {
+                if ui.add(theme::ghost_button(&label)).clicked() {
                     chosen = Some(path);
                 }
                 ui.add(egui::Label::new(egui::RichText::new(title).color(theme::text_muted())).truncate());
@@ -676,7 +667,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(if pt { "Posição" } else { "Position" });
             let opts = [
-                ("tl", "\u{e090}"), ("tr", "\u{e092}"), ("center", "●"), ("bl", "\u{e040}"), ("br", "\u{e042}"),
+                ("tl", "\u{e090}"), ("tr", "\u{e092}"), ("center", egui_phosphor::regular::DOT_OUTLINE), ("bl", "\u{e040}"), ("br", "\u{e042}"),
             ];
             for (val, label) in opts {
                 let sel = app.config.watermark_pos == val;
@@ -709,7 +700,7 @@ fn watermark_card(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if ui
-                .add(theme::accent_button(if pt { "\u{e8c2} Selecionar vídeo..." } else { "\u{e8c2} Select video..." }))
+                .add(theme::ghost_button(if pt { "\u{e8c2} Selecionar vídeo..." } else { "\u{e8c2} Select video..." }))
                 .clicked()
             {
                 if let Some(v) = rfd::FileDialog::new()
@@ -1056,12 +1047,7 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(if pt { "Formato" } else { "Format" });
                 for f in ["jpg", "png", "webp", "avif"] {
                     let sel = app.config.image_format == f;
-                    let fill = if sel {
-                        theme::accent()
-                    } else {
-                        theme::bg_card()
-                    };
-                    if ui.add(egui::Button::new(f).fill(fill)).clicked() {
+                    if ui.add(theme::choice(f, sel)).clicked() {
                         app.config.image_format = f.to_string();
                         cfg_dirty = true;
                     }
@@ -1080,12 +1066,7 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
                     ("3840", 3840),
                 ] {
                     let sel = app.config.image_max_width == w;
-                    let fill = if sel {
-                        theme::accent()
-                    } else {
-                        theme::bg_card()
-                    };
-                    if ui.add(egui::Button::new(label).fill(fill)).clicked() {
+                    if ui.add(theme::choice(label, sel)).clicked() {
                         app.config.image_max_width = w;
                         cfg_dirty = true;
                     }
@@ -1109,9 +1090,9 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 ui.label(
                     egui::RichText::new(if pt {
-                        "PNG é sem perdas — qualidade não se aplica."
+                        "PNG não perde qualidade."
                     } else {
-                        "PNG is lossless — quality does not apply."
+                        "PNG keeps full quality."
                     })
                     .color(theme::text_faint())
                     .size(12.0),
@@ -1120,7 +1101,7 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
 
             ui.add_space(8.0);
             if ui
-                .add(theme::accent_button(if pt {
+                .add(theme::ghost_button(if pt {
                     "Selecionar imagens…"
                 } else {
                     "Select images…"
@@ -1135,9 +1116,9 @@ fn image_batch_card(app: &mut App, ui: &mut egui::Ui) {
                 let n = app.image_batch_files.len();
                 ui.label(
                     egui::RichText::new(if pt {
-                        format!("{} imagem(ns) selecionada(s)", n)
+                        format!("Imagens selecionadas: {}", n)
                     } else {
-                        format!("{} image(s) selected", n)
+                        format!("Images selected: {}", n)
                     })
                     .color(theme::text())
                     .family(theme::bold()),
@@ -1350,7 +1331,7 @@ fn image_batch_run(app: &mut App) {
                 let mut op = op_state.lock().unwrap();
                 if failed.is_empty() {
                     op.phase = DownloadPhase::Completed(format!(
-                        "{} — {}",
+                        "{}\n{}",
                         p.to_string_lossy(),
                         summary
                     ));
@@ -1359,7 +1340,7 @@ fn image_batch_run(app: &mut App) {
                 } else {
                     // Sucesso parcial: mostra caminho + resumo honesto de falhas.
                     op.phase = DownloadPhase::Completed(format!(
-                        "{} — {}",
+                        "{}\n{}",
                         p.to_string_lossy(),
                         summary
                     ));

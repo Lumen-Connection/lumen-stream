@@ -206,7 +206,7 @@ fn title_line(app: &mut App, ui: &mut Ui, width: f32) {
     let Some(t) = app.music.current().cloned() else { return };
     let (rect, line) = ui.allocate_exact_size(vec2(width, 19.0), Sense::click());
     let cy = rect.center().y;
-    let g = theme::elided(ui.painter(), &t.title, theme::bold_id(14.5), theme::text(), width * 0.65);
+    let g = theme::elided(ui.painter(), &t.title, theme::bold_id(14.0), theme::text(), width * 0.65);
     let x = rect.min.x + g.size().x + 10.0;
     ui.painter().galley(pos2(rect.min.x, cy - g.size().y / 2.0), g, theme::text());
     let artist = widgets::artist_label(&t, p);
@@ -398,7 +398,7 @@ fn queue_view(app: &mut App, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 theme::section_label(ui, tr(p, "Sua fila", "Your queue"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let b = egui::Button::new(RichText::new(tr(p, "Limpar", "Clear")).size(12.5).color(theme::text_muted()));
+                    let b = egui::Button::new(RichText::new(tr(p, "Limpar", "Clear")).size(12.0).color(theme::text_muted()));
                     if ui.add(b.frame(false)).clicked() {
                         app.music.queue.user.clear();
                         app.music.save();
@@ -440,7 +440,7 @@ fn queue_view(app: &mut App, ui: &mut Ui) {
                 (false, true) => format!("A seguir, de {name}"),
                 (false, false) => format!("Next from {name}"),
             };
-            ui.add(egui::Label::new(RichText::new(label).font(theme::bold_id(12.5)).color(theme::text_muted())).truncate());
+            ui.add(egui::Label::new(RichText::new(label).font(theme::bold_id(12.0)).color(theme::text_muted())).truncate());
             for (i, id) in next.iter().enumerate() {
                 let (r, _) = queue_row(app, ui, *id, &format!("{}", user.len() + i + 1), Row::Next);
                 if r.clicked() {
@@ -501,22 +501,22 @@ fn queue_row(app: &mut App, ui: &mut Ui, id: i64, number: &str, kind: Row) -> (e
     if kind == Row::Current {
         widgets::equalizer(ui, num, theme::accent_text(), app.music.is_playing());
     } else {
-        ui.painter().text(num, Align2::CENTER_CENTER, number, FontId::proportional(12.5), theme::text_muted());
+        ui.painter().text(num, Align2::CENTER_CENTER, number, FontId::proportional(12.0), theme::text_muted());
     }
     let art = Rect::from_center_size(pos2(rect.min.x + 52.0, cy), Vec2::splat(38.0));
     widgets::paint_cover(ui, &mut app.music.covers, art, 7, &CoverRef::track(&t));
     let x = art.max.x + 10.0;
     let w = rect.max.x - x - if kind == Row::User { 34.0 } else { 8.0 };
     let fg = if kind == Row::Current { theme::accent_text() } else { theme::text() };
-    let g = theme::elided(ui.painter(), &t.title, theme::bold_id(13.5), fg, w);
+    let g = theme::elided(ui.painter(), &t.title, theme::bold_id(13.0), fg, w);
     ui.painter().galley(pos2(x, cy - 18.0), g, fg);
-    let g = theme::elided(ui.painter(), widgets::artist_label(&t, p), FontId::proportional(12.5), theme::text_muted(), w);
+    let g = theme::elided(ui.painter(), widgets::artist_label(&t, p), FontId::proportional(12.0), theme::text_muted(), w);
     ui.painter().galley(pos2(x, cy + 1.0), g, theme::text_muted());
     if kind == Row::User && hot {
         let at = Rect::from_center_size(pos2(rect.max.x - 18.0, cy), Vec2::splat(28.0));
         let b = ui.interact(at, resp.id.with("tirar"), Sense::click());
         let c = if b.hovered() { theme::text() } else { theme::text_muted() };
-        theme::paint_icon(ui.painter(), at.center(), ic::X, FontId::proportional(15.0), c);
+        theme::paint_icon(ui.painter(), at.center(), ic::X, FontId::proportional(14.0), c);
         remove = b.on_hover_text(tr(p, "Tirar da fila", "Remove from queue")).clicked();
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &t.title));
@@ -687,7 +687,7 @@ pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
             app.player_ui.fullscreen = false;
         }
         let from = app.music.queue.context_name.clone();
-        top.label(RichText::new(from).font(theme::bold_id(13.5)).color(theme::text_muted()));
+        top.label(RichText::new(from).font(theme::bold_id(13.0)).color(theme::text_muted()));
         top.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let tip = tr(p, "Janela em tela cheia (F11)", "Fullscreen window (F11)");
             if theme::icon_button(ui, ic::CORNERS_OUT, 18.0, app.fullscreen, tip).clicked() {
@@ -750,7 +750,7 @@ pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
                 track_context_menu(app, &name, &t);
                 let artist = widgets::artist_label(&t, p);
                 let r = ui.add(
-                    egui::Label::new(RichText::new(artist).size(15.5).color(theme::text_muted()))
+                    egui::Label::new(RichText::new(artist).size(16.0).color(theme::text_muted()))
                         .truncate()
                         .sense(Sense::click()),
                 );

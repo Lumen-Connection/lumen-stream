@@ -357,7 +357,7 @@ fn graph(app: &mut App, ui: &mut Ui, p: bool, change: &mut Change) {
             let up = db <= RANGE_DB - 4.0;
             let at = *point + vec2(0.0, if up { -12.0 } else { 12.0 });
             let align = if up { Align2::CENTER_BOTTOM } else { Align2::CENTER_TOP };
-            painter.text(at, align, format!("{db:+.1} dB"), theme::bold_id(12.5), theme::text());
+            painter.text(at, align, format!("{db:+.1} dB"), theme::bold_id(12.0), theme::text());
         }
     }
     note(ui, tr(p, "Arraste os pontos. Dois cliques zeram uma faixa.", "Drag the points. Double-click resets a band."));

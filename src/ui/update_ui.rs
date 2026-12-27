@@ -149,10 +149,9 @@ pub fn settings_card(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.add_space(8.0);
         ui.label(format!("{} {}", if pt { "Versão instalada:" } else { "Installed version:" }, CURRENT_VERSION));
         ui.add_space(6.0);
-        if ui
-            .checkbox(
+        if theme::check(ui, 
                 &mut app.config.auto_check_updates,
-                if pt { "Procurar atualizações ao abrir (1× por dia)" } else { "Check for updates on startup (once a day)" },
+                if pt { "Procurar atualizações ao abrir (uma vez por dia)" } else { "Check for updates on startup (once a day)" },
             )
             .changed()
         {
@@ -161,9 +160,9 @@ pub fn settings_card(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         ui.add(
             egui::Label::new(
                 egui::RichText::new(if pt {
-                    "Só consulta a página pública de releases no GitHub — nenhum dado seu é enviado. O download é conferido por SHA-256 antes de instalar."
+                    "Consulta só a página do Volumen no GitHub e não envia nenhum dado seu. O arquivo é conferido antes de instalar."
                 } else {
-                    "Only queries the public GitHub releases page — none of your data is sent. Downloads are checked with SHA-256 before installing."
+                    "Only checks the Volumen page on GitHub and sends none of your data. The file is verified before installing."
                 })
                 .color(theme::text_faint())
                 .size(12.0),
@@ -208,9 +207,9 @@ pub fn settings_card(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 UpdateState::Ready { version, .. } => {
                     ui.label(
                         egui::RichText::new(if pt {
-                            format!("Versão {version} pronta — use o aviso no topo para reiniciar.")
+                            format!("Versão {version} pronta. Use o aviso no topo para reiniciar.")
                         } else {
-                            format!("Version {version} ready — use the banner at the top to restart.")
+                            format!("Version {version} ready. Use the banner at the top to restart.")
                         })
                         .color(theme::accent_text()),
                     );

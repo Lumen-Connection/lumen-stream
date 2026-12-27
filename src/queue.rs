@@ -712,7 +712,7 @@ mod tests {
             "HTTP Error 503",
             "unable to download video data",
             "HTTP Error 403: Forbidden",
-            "Acesso negado (403). O yt-dlp foi atualizado automaticamente — tente o download novamente. Se persistir, aguarde alguns minutos.",
+            "Acesso negado (403). O yt-dlp foi atualizado automaticamente. Tente o download novamente. Se persistir, aguarde alguns minutos.",
         ] {
             assert!(is_network_error(msg), "{msg} deveria ser erro de rede");
         }
