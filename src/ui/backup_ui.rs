@@ -54,7 +54,7 @@ pub fn card(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             let free = !app.backup.working;
             let save = format!("{}  {}", ic::FLOPPY_DISK, tr(p, "Fazer backup…", "Back up…"));
-            if ui.add_enabled(free, theme::accent_button(&save)).clicked() {
+            if ui.add_enabled(free, theme::ghost_button(&save)).clicked() {
                 let name = format!("Volumen-{}.zip", chrono::Local::now().format("%Y-%m-%d"));
                 if let Some(mut f) = rfd::FileDialog::new().add_filter("Backup", &["zip"]).set_file_name(name).save_file() {
                     if f.extension().is_none() {

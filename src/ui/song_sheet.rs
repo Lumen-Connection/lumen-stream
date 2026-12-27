@@ -118,7 +118,7 @@ pub fn render(app: &mut App, ctx: &egui::Context) {
         let mut line = vec![widgets::artist_label(&t, p).to_string()];
         line.extend([t.album.clone(), if t.year > 0 { t.year.to_string() } else { String::new() }, t.genre.clone()]);
         line.retain(|x| !x.is_empty());
-        ui.add(egui::Label::new(RichText::new(line.join(" · ")).color(theme::text_muted())).wrap());
+        ui.add(egui::Label::new(RichText::new(line.join(", ")).color(theme::text_muted())).wrap());
         let height = (ctx.content_rect().height() - 230.0).clamp(120.0, 460.0);
         egui::ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
             ui.add_space(8.0);

@@ -126,10 +126,10 @@ pub fn content(app: &mut App, ui: &mut Ui) -> bool {
         let g = theme::elided(ui.painter(), s, font, color, w);
         ui.painter().galley(pos2(x, full.min.y + y), g, color);
     };
-    line(ui, 10.0, &t.title, theme::bold_id(14.5), theme::text(), corner.min.x - x - 6.0);
-    line(ui, 30.0, widgets::artist_label(&t, p), FontId::proportional(12.5), theme::text_muted(), corner.min.x - x - 6.0);
+    line(ui, 10.0, &t.title, theme::bold_id(14.0), theme::text(), corner.min.x - x - 6.0);
+    line(ui, 30.0, widgets::artist_label(&t, p), FontId::proportional(12.0), theme::text_muted(), corner.min.x - x - 6.0);
     if let Some(s) = crate::ui::player_ui::sung_line(app) {
-        line(ui, 49.0, &s, FontId::proportional(12.5), theme::accent_text(), right - x);
+        line(ui, 49.0, &s, FontId::proportional(12.0), theme::accent_text(), right - x);
     }
 
     let row = Rect::from_min_max(pos2(x - 6.0, full.max.y - 54.0), pos2(right, full.max.y - 14.0));
@@ -154,7 +154,7 @@ pub fn content(app: &mut App, ui: &mut Ui) -> bool {
         }
         let time = format!("{} / {}", widgets::clock(app.music.position_ms()), widgets::clock(app.music.duration_ms()));
         let at = pos2(ui.max_rect().max.x, ui.max_rect().center().y);
-        ui.painter().text(at, Align2::RIGHT_CENTER, time, FontId::proportional(11.5), theme::text_faint());
+        ui.painter().text(at, Align2::RIGHT_CENTER, time, FontId::proportional(12.0), theme::text_faint());
     });
 
     let bar = Rect::from_min_max(pos2(full.min.x, full.max.y - 4.0), full.max);

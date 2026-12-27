@@ -21,7 +21,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let faq: &[(&str, &str)] = if pt {
         &[
             ("Como baixar um vídeo ou música?",
-             "Cole o link na aba Baixar Vídeo/Música e clique em Baixar. Você pode ajustar nome, pasta, formato e qualidade antes de confirmar."),
+             "Cole o link em Baixar vídeo ou Baixar música e clique em Baixar. Você pode ajustar nome, pasta, formato e qualidade antes de confirmar."),
             ("O download falhou. O que fazer?",
              "Em Configurações → Sistema, clique em \"Atualizar yt-dlp\" (o YouTube muda com frequência). Veja também o \"Modo de diagnóstico\" e o log."),
             ("Como baixar de uma playlist?",
@@ -239,7 +239,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add(theme::accent_button(if pt { "\u{e5f4} Reportar bug" } else { "\u{e5f4} Report a bug" }))
+                .add(theme::ghost_button(if pt { "\u{e5f4} Reportar bug" } else { "\u{e5f4} Report a bug" }))
                 .clicked()
             {
                 report = true;
@@ -251,7 +251,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 suggest = true;
             }
             if ui
-                .add(theme::ghost_button(if pt { "ℹ Ver metadados de um arquivo" } else { "ℹ View file metadata" }))
+                .add(theme::ghost_button(if pt { "\u{e2ce} Ver metadados de um arquivo" } else { "\u{e2ce} View file metadata" }))
                 .clicked()
             {
                 meta = true;

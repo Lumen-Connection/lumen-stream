@@ -1008,16 +1008,16 @@ pub fn image_batch_summary(ok: usize, failed: usize, pt: bool) -> String {
         }
     } else if ok == 0 {
         if pt {
-            format!("Nenhuma convertida — {} falharam", failed)
+            format!("Nenhuma convertida, {} falharam", failed)
         } else {
-            format!("None converted — {} failed", failed)
+            format!("None converted, {} failed", failed)
         }
     } else {
         let total = ok + failed;
         if pt {
-            format!("{} de {} convertidas — {} falharam", ok, total, failed)
+            format!("{} de {} convertidas, {} falharam", ok, total, failed)
         } else {
-            format!("{} of {} converted — {} failed", ok, total, failed)
+            format!("{} of {} converted, {} failed", ok, total, failed)
         }
     }
 }

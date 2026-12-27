@@ -37,7 +37,7 @@ pub fn library_card(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             let add = format!("{}  {}", ic::FOLDER_PLUS, tr(p, "Adicionar pasta", "Add folder"));
-            if ui.add(theme::accent_button(&add)).clicked() {
+            if ui.add(theme::ghost_button(&add)).clicked() {
                 crate::ui::library_tab::add_folder(app, ctx);
             }
             let state = app.music.scan.lock().unwrap().clone();
@@ -184,7 +184,7 @@ fn devices(app: &mut App, ui: &mut Ui, p: bool) {
                 }
                 None => tr(p, "ainda não sincronizou", "not synced yet").to_string(),
             };
-            ui.label(RichText::new(text).size(12.5).color(theme::text_muted()));
+            ui.label(RichText::new(text).size(12.0).color(theme::text_muted()));
             if ui.add(theme::ghost_button(tr(p, "Desparear", "Unpair"))).clicked() {
                 revoke = Some(d.id.clone());
             }

@@ -66,11 +66,11 @@ pub fn friendly_error(stderr: &str) -> String {
         && (low.contains("spotify") || stderr.contains("spotify.com") || stderr.contains("open.spotify"))
     {
         // Spotify é DRM: o app resolve metadados e busca no YouTube.
-        Some("Link do Spotify: use a Fila com a playlist/faixa — o áudio é buscado no YouTube.")
+        Some("Link do Spotify: use a Fila com a playlist ou faixa. O áudio é buscado no YouTube.")
     } else if low.contains("unsupported url") || low.contains("is not a valid url") {
         Some("Link não suportado.")
     } else if is_http_403(stderr) {
-        Some("Acesso negado (403). O yt-dlp foi atualizado automaticamente — tente o download novamente. Se persistir, aguarde alguns minutos.")
+        Some("Acesso negado (403). O yt-dlp foi atualizado automaticamente. Tente o download novamente. Se persistir, aguarde alguns minutos.")
     } else if low.contains("http error 404") {
         Some("Conteúdo não encontrado (404).")
     } else if low.contains("getaddrinfo")
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(friendly_error("Video unavailable"), "Vídeo indisponível.");
         assert_eq!(
             friendly_error("HTTP Error 403: Forbidden"),
-            "Acesso negado (403). O yt-dlp foi atualizado automaticamente — tente o download novamente. Se persistir, aguarde alguns minutos."
+            "Acesso negado (403). O yt-dlp foi atualizado automaticamente. Tente o download novamente. Se persistir, aguarde alguns minutos."
         );
         assert_eq!(
             friendly_error("HTTP Error 404: Not Found"),

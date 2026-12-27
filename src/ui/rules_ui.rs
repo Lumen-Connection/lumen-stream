@@ -8,16 +8,15 @@ use crate::music::rules::{Field, Op, Order, Rule, RulePlaylist, RuleSet};
 use crate::ui::i18n::Lang;
 use crate::ui::library_tab::{self, dialog, menu_item};
 use crate::ui::widgets::{self, CoverRef, tr};
-use crate::ui::{palettes, theme};
+use crate::ui::theme;
 
 fn pt(app: &App) -> bool {
     app.config.lang == Lang::Pt
 }
 
 pub fn cover(app: &App, id: i64) -> CoverRef {
-    let base = palettes::mix(theme::accent(), theme::text_muted(), 0.7);
     let art = app.music.rule_ids(id).first().and_then(|t| app.music.track(*t)).and_then(|t| CoverRef::track(t).art);
-    CoverRef { art, colors: (base, palettes::mix(base, egui::Color32::BLACK, 0.45)), icon: ic::FUNNEL, round: false }
+    CoverRef { art, ..CoverRef::tile(ic::FUNNEL) }
 }
 
 pub fn cards(app: &mut App, ui: &mut Ui) {
@@ -94,7 +93,7 @@ pub fn render_page(app: &mut App, ui: &mut Ui, id: i64) {
     }
     let ids = app.music.rule_ids(id).to_vec();
     let cover = cover(app, id);
-    if let Some(more) = library_tab::hero(app, ui, &cover, tr(p, "Automática", "Automatic"), &r.name, &ids, None) {
+    if let Some(more) = library_tab::hero(app, ui, &cover, &r.name, &ids, None) {
         egui::Popup::menu(&more).show(|ui| menu(app, ui, &r));
     }
     ui.add_space(14.0);

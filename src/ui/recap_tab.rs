@@ -218,7 +218,7 @@ fn toolbar(app: &mut App, ui: &mut Ui, period: Period, now: Period, can_save: bo
         if theme::icon_button(ui, ic::CARET_LEFT, 18.0, false, tr(p, "Período anterior", "Previous period")).clicked() {
             app.recap.period = Some(period.step(-1));
         }
-        ui.label(RichText::new(period_name(period, p)).font(theme::bold_id(15.0)));
+        ui.label(RichText::new(period_name(period, p)).font(theme::bold_id(14.0)));
         let last = if yearly { Period::Year { year: now.year() } } else { now };
         ui.add_enabled_ui(period.bounds().0 < last.bounds().0, |ui| {
             if theme::icon_button(ui, ic::CARET_RIGHT, 18.0, false, tr(p, "Próximo período", "Next period")).clicked() {
@@ -270,7 +270,7 @@ fn hero(app: &App, ui: &mut Ui, data: &Data, period: Period, p: bool) {
                 ui.label(RichText::new(format!("{what} {}", in_period(period, p))).color(theme::text_muted()).size(16.0));
                 if let Some(since) = &since {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(since).color(theme::text_muted()).size(12.5));
+                    ui.label(RichText::new(since).color(theme::text_muted()).size(12.0));
                 }
             };
             // Lado a lado só se couber: a largura do texto muda com a fonte do tema.
@@ -385,7 +385,7 @@ fn rhythm_strip(ui: &mut Ui, data: &Data, period: Period, ground: Color32, p: bo
     for (i, mark) in marks {
         let x = rect.left() + (i as f32 + 0.5) * step;
         let at = pos2(x, bars.bottom() + 6.0);
-        ui.painter().text(at, Align2::CENTER_TOP, mark, FontId::proportional(11.5), theme::text_muted());
+        ui.painter().text(at, Align2::CENTER_TOP, mark, FontId::proportional(12.0), theme::text_muted());
     }
     if let Some(at) = resp.hover_pos() {
         let i = (((at.x - rect.left()) / step).max(0.0) as usize).min(slots - 1);
@@ -451,12 +451,9 @@ fn shuffle_button(app: &mut App, ui: &mut Ui, p: bool) {
 
 // ----------------------------------------------------------------- listas
 
-/// Capa da faixa ou, se ela saiu da biblioteca, um degradê na cor de destaque.
+/// Capa da faixa ou, se ela saiu da biblioteca, um ícone sobre a cor de destaque.
 fn cover_of(app: &App, track: i64) -> CoverRef {
-    app.music.track(track).map(CoverRef::track).unwrap_or_else(|| {
-        let a = theme::accent();
-        CoverRef { art: None, colors: (a, palettes::mix(a, Color32::BLACK, 0.45)), icon: ic::MUSIC_NOTE, round: false }
-    })
+    app.music.track(track).map(CoverRef::track).unwrap_or_else(|| CoverRef::tile(ic::MUSIC_NOTE))
 }
 
 fn rankings(app: &mut App, ui: &mut Ui, r: &Recap, p: bool) {
@@ -793,7 +790,7 @@ pub fn home_banner(app: &mut App, ui: &mut Ui, p: bool) {
         format!("{}  Your {month} recap", ic::CHART_BAR)
     };
     let [(plays, plays_word), (songs, songs_word), _] = counts(recap, p);
-    let summary = format!("{} · {plays} {plays_word} · {songs} {songs_word}", listened(recap.ms));
+    let summary = format!("{}, {plays} {plays_word}, {songs} {songs_word}", listened(recap.ms));
     ui.add_space(14.0);
     let card = theme::click_card(ui, &heading, |ui| {
         let w = ui.available_width();
@@ -804,7 +801,7 @@ pub fn home_banner(app: &mut App, ui: &mut Ui, p: bool) {
             // Num texto só, os dois pedaços dividem a mesma linha de base.
             let mut line = egui::text::LayoutJob::default();
             let part = |font, color| egui::TextFormat { font_id: font, color, valign: Align::Center, ..Default::default() };
-            line.append(&heading, 0.0, part(theme::bold_id(15.0), theme::text()));
+            line.append(&heading, 0.0, part(theme::bold_id(14.0), theme::text()));
             line.append(&summary, 10.0, part(FontId::proportional(13.0), theme::text_muted()));
             line.wrap.max_width = w - 32.0;
             let line = ui.painter().layout_job(line);

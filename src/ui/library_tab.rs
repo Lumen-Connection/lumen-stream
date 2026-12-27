@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use egui_phosphor::regular as ic;
 
 use crate::app::{App, Tab};
@@ -10,7 +10,7 @@ use crate::music::library::Track;
 use crate::music::smart::Smart;
 use crate::music::{ScanState, import};
 use crate::ui::i18n::Lang;
-use crate::ui::{palettes, theme};
+use crate::ui::theme;
 use crate::ui::widgets::{self, CoverRef, tr};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -132,7 +132,7 @@ pub fn render_liked(app: &mut App, _ctx: &egui::Context, ui: &mut Ui) {
         app.music.tracks.iter().filter(|t| t.liked).map(|t| (t.liked_at, t.id)).collect();
     liked.sort_unstable_by(|a, b| b.cmp(a));
     let ids: Vec<i64> = liked.into_iter().map(|(_, id)| id).collect();
-    hero(app, ui, &CoverRef::liked(), tr(p, "Coleção", "Collection"), name, &ids, None);
+    hero(app, ui, &CoverRef::liked(), name, &ids, None);
     ui.add_space(14.0);
     if ids.is_empty() {
         return widgets::empty_state(
@@ -219,7 +219,7 @@ fn folders(app: &mut App, ui: &mut Ui) {
             ui.set_min_height(34.0);
             let caret = if f.closed { ic::CARET_RIGHT } else { ic::CARET_DOWN };
             let label = format!("{caret}  {}  {}", ic::FOLDER, f.name);
-            let text = RichText::new(label).font(theme::bold_id(15.0)).color(theme::text());
+            let text = RichText::new(label).font(theme::bold_id(14.0)).color(theme::text());
             let w = (ui.available_width() - 90.0).max(80.0);
             let name = ui.scope(|ui| {
                 ui.set_max_width(w);
@@ -300,16 +300,13 @@ fn smart_hint(smart: Smart, p: bool) -> &'static str {
 }
 
 pub fn smart_cover(smart: Smart) -> CoverRef {
-    let (icon, turn) = match smart {
-        Smart::Week => (ic::CALENDAR_STAR, 0.72),
-        Smart::MostPlayed => (ic::FIRE, 0.0),
-        Smart::Recent => (ic::SPARKLE, 0.18),
-        Smart::Forgotten => (ic::CLOCK_COUNTER_CLOCKWISE, 0.36),
-        Smart::Unheard => (ic::HEADPHONES, 0.54),
-    };
-    // Um tom para cada uma, todos puxados do destaque do tema.
-    let base = palettes::mix(theme::accent(), theme::text_muted(), turn);
-    CoverRef { art: None, colors: (base, palettes::mix(base, Color32::BLACK, 0.45)), icon, round: false }
+    CoverRef::tile(match smart {
+        Smart::Week => ic::CALENDAR_STAR,
+        Smart::MostPlayed => ic::FIRE,
+        Smart::Recent => ic::MUSIC_NOTES_PLUS,
+        Smart::Forgotten => ic::CLOCK_COUNTER_CLOCKWISE,
+        Smart::Unheard => ic::HEADPHONES,
+    })
 }
 
 fn smart_ids(app: &App, smart: Smart) -> Vec<i64> {
@@ -358,7 +355,7 @@ fn render_smart(app: &mut App, ui: &mut Ui, smart: Smart) {
     let name = smart_name(smart, p);
     let ids = smart_ids(app, smart);
     let extra = (smart == Smart::Week).then(|| tr(p, "muda toda segunda", "changes every Monday").to_string());
-    hero(app, ui, &smart_cover(smart), tr(p, "Automática", "Automatic"), name, &ids, extra);
+    hero(app, ui, &smart_cover(smart), name, &ids, extra);
     ui.add_space(14.0);
     if ids.is_empty() {
         return widgets::empty_state(ui, smart_cover(smart).icon, tr(p, "Nada por aqui", "Nothing here"), smart_hint(smart, p));
@@ -486,7 +483,7 @@ fn render_playlist(app: &mut App, ui: &mut Ui, id: i64) {
     }
     let ids = app.music.playlist_ids(id).to_vec();
     let cover = CoverRef::playlist(&pl, ids.first().and_then(|t| app.music.track(*t)));
-    let more = hero(app, ui, &cover, "Playlist", &pl.name, &ids, None);
+    let more = hero(app, ui, &cover, &pl.name, &ids, None);
     if let Some(r) = more {
         egui::Popup::menu(&r).show(|ui| playlist_menu(app, ui, id, &pl.name));
     }
@@ -629,7 +626,7 @@ fn render_group(app: &mut App, _ctx: &egui::Context, ui: &mut Ui) {
         return;
     };
     let Some(cover) = app.music.track(album.tracks[0]).map(CoverRef::track) else { return };
-    let more = hero(app, ui, &cover, &album_kind(&album, p), &album.name, &album.tracks, None);
+    let more = hero(app, ui, &cover, &album.name, &album.tracks, Some(album_line(&album, p)));
     if let Some(r) = more {
         egui::Popup::menu(&r).show(|ui| {
             ui.set_min_width(210.0);
@@ -646,15 +643,10 @@ fn render_group(app: &mut App, _ctx: &egui::Context, ui: &mut Ui) {
     track_list(app, ui, &album.tracks, &album.name, None);
 }
 
-/// "Álbum · JENNIE · 2025"
-fn album_kind(a: &crate::music::albums::Album, p: bool) -> String {
-    let mut s = tr(p, "Álbum", "Album").to_string();
+/// "JENNIE, 2025"
+fn album_line(a: &crate::music::albums::Album, p: bool) -> String {
     let who = if a.artist.is_empty() { tr(p, "Vários artistas", "Various artists") } else { &a.artist };
-    s += &format!(" · {who}");
-    if a.year > 0 {
-        s += &format!(" · {}", a.year);
-    }
-    s
+    if a.year > 0 { format!("{who}, {}", a.year) } else { who.to_string() }
 }
 
 struct Card {
@@ -845,7 +837,10 @@ fn toolbar(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
             }
         }
         ui.add_space(6.0);
-        search_box(app, ui, 220.0);
+        // O campo cede espaço para os ícones ficarem todos na mesma linha.
+        let icons = if app.config.music_folders.is_empty() { 250.0 } else { 292.0 };
+        let room = ui.available_size_before_wrap().x - icons;
+        search_box(app, ui, room.clamp(110.0, 220.0));
         if app.lib.view == View::Songs {
             sort_menu(app, ui);
         }
@@ -935,7 +930,6 @@ pub fn hero(
     app: &mut App,
     ui: &mut Ui,
     cover: &CoverRef,
-    kind: &str,
     name: &str,
     ids: &[i64],
     extra: Option<String>,
@@ -950,13 +944,12 @@ pub fn hero(
         widgets::paint_cover(ui, &mut app.music.covers, rect, 16, cover);
         ui.add_space(8.0);
         ui.vertical(|ui| {
-            ui.add_space(if narrow { 0.0 } else { 28.0 });
-            ui.label(RichText::new(kind).font(theme::bold_id(12.5)).color(theme::text_muted()));
+            ui.add_space(if narrow { 0.0 } else { 36.0 });
             let size = if narrow { 22.0 } else { 34.0 };
             ui.add(egui::Label::new(theme::title(name, size)).truncate()).on_hover_text(name);
             let mut line = widgets::summary(p, ids.len(), total);
             if let Some(x) = extra {
-                line += &format!(" · {x}");
+                line += &format!(", {x}");
             }
             ui.add(egui::Label::new(RichText::new(line).color(theme::text_muted())).wrap());
             ui.add_space(8.0);
@@ -1150,14 +1143,14 @@ pub fn track_rows(app: &mut App, ui: &mut Ui, ids: &[i64], name: &str, playlist:
         let album_w = if show_album { (x - left) * 0.36 } else { 0.0 };
         let title_w = x - left - album_w - 8.0;
         let fg = if is_current { theme::accent_text() } else if dim { theme::text_faint() } else { theme::text() };
-        let g = theme::elided(&painter, &t.title, theme::bold_id(14.5), fg, title_w);
+        let g = theme::elided(&painter, &t.title, theme::bold_id(14.0), fg, title_w);
         painter.galley(pos2(left, cy - 18.0), g, fg);
         let sub = if dim {
             tr(p, "Arquivo não encontrado", "File not found").to_string()
         } else {
             widgets::artist_label(&t, p).to_string()
         };
-        let g = theme::elided(&painter, &sub, FontId::proportional(12.5), theme::text_muted(), title_w);
+        let g = theme::elided(&painter, &sub, FontId::proportional(12.0), theme::text_muted(), title_w);
         painter.galley(pos2(left, cy + 2.0), g, theme::text_muted());
         if show_album && !t.album.is_empty() {
             let g = theme::elided(&painter, &t.album, FontId::proportional(13.0), theme::text_muted(), album_w - 12.0);
@@ -1621,7 +1614,7 @@ fn delete_dialog(app: &mut App, ctx: &egui::Context) {
         let mut out = None;
         ui.horizontal(|ui| {
             let del = RichText::new(tr(p, "Excluir", "Delete"))
-                .font(theme::bold_id(14.5))
+                .font(theme::bold_id(14.0))
                 .color(crate::ui::palettes::on_color(theme::danger()));
             if ui.add(egui::Button::new(del).fill(theme::danger())).clicked() {
                 out = Some(true);

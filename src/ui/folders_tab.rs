@@ -78,11 +78,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                                 }
                             }
                         } else {
-                            let mut label = folder.name.clone();
-                            if is_default {
-                                label = format!("★ {}", label);
-                            }
-                            crate::ui::widgets::row_label(ui, egui::RichText::new(label).color(theme::text()));
+                            crate::ui::widgets::row_label(ui, egui::RichText::new(&folder.name).color(theme::text()));
                         }
 
                         ui.with_layout(
@@ -96,7 +92,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                                     app.folder_edit =
                                         Some((folder.id, folder.name.clone()));
                                 }
-                                if icon_button(ui, "★", s.folder_set_default) {
+                                if theme::icon_button(ui, egui_phosphor::regular::STAR, 16.0, is_default, s.folder_set_default).clicked() {
                                     app.config.default_download_dir =
                                         std::path::PathBuf::from(&folder.path);
                                     app.config.save();
@@ -118,11 +114,5 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
 }
 
 fn icon_button(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> bool {
-    ui.add(
-        egui::Button::new(egui::RichText::new(icon).color(theme::text()))
-            .fill(theme::bg_card())
-            .min_size(egui::vec2(32.0, 26.0)),
-    )
-    .on_hover_text(tooltip)
-    .clicked()
+    theme::icon_button(ui, icon, 16.0, false, tooltip).clicked()
 }

@@ -129,8 +129,8 @@ fn card(ui: &mut Ui, icon: &str, name: &str, n: usize, hint: &str, actions: impl
         ui.set_min_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(icon).size(20.0).color(if n > 0 { theme::accent_text() } else { theme::text_faint() }));
-            ui.label(RichText::new(name).font(theme::bold_id(15.0)));
-            ui.label(RichText::new(n.to_string()).font(theme::bold_id(15.0)).color(theme::text_muted()));
+            ui.label(RichText::new(name).font(theme::bold_id(14.0)));
+            ui.label(RichText::new(n.to_string()).font(theme::bold_id(14.0)).color(theme::text_muted()));
         });
         ui.add(egui::Label::new(RichText::new(hint).size(13.0).color(theme::text_muted())).wrap());
         ui.horizontal_wrapped(actions);
@@ -367,7 +367,7 @@ fn describe(x: &Fill, credits: usize, p: bool) -> String {
         n if p => all.push(format!("{n} créditos")),
         n => all.push(format!("{n} credits")),
     }
-    if all.is_empty() { tr(p, "Nada a mudar", "Nothing to change").into() } else { all.join(" · ") }
+    if all.is_empty() { tr(p, "Nada a mudar", "Nothing to change").into() } else { all.join(", ") }
 }
 
 fn review_dialog(app: &mut App, ctx: &egui::Context) {

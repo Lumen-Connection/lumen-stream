@@ -1,7 +1,6 @@
 use crate::app::{App, MediaType};
 use crate::queue::{self, JobStatus};
 use crate::ui::theme;
-use crate::ui::widgets::row_label;
 
 pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     let s = crate::ui::i18n::s(app.config.lang);
@@ -11,13 +10,6 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
     ui.add_space(20.0);
 
     theme::card_frame().show(ui, |ui| {
-        ui.label(
-            egui::RichText::new(s.queue_input_label)
-                .color(theme::text_muted())
-                .size(12.0)
-                .family(theme::bold()),
-        );
-        ui.add_space(8.0);
         ui.add(
             egui::TextEdit::multiline(&mut app.batch_input)
                 .hint_text(s.queue_hint)
@@ -27,8 +19,8 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         );
         ui.add_space(10.0);
 
-        ui.horizontal(|ui| {
-            row_label(ui, s.queue_type);
+        ui.horizontal_wrapped(|ui| {
+            option_label(ui, s.queue_type);
             if type_button(ui, s.type_music, app.batch_media_type == MediaType::Music) {
                 app.batch_media_type = MediaType::Music;
                 app.batch_format = app.config.music_format.clone();
@@ -49,8 +41,8 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 .chain([("gif", "GIF")])
                 .collect()
         };
-        ui.horizontal(|ui| {
-            row_label(ui, s.f_format);
+        ui.horizontal_wrapped(|ui| {
+            option_label(ui, s.f_format);
             for (format, label) in formats {
                 let selected = app.batch_format == format;
                 if ui.add(theme::choice(label, selected)).clicked() {
@@ -60,8 +52,8 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         });
         ui.add_space(6.0);
 
-        ui.horizontal(|ui| {
-            row_label(ui, s.f_quality);
+        ui.horizontal_wrapped(|ui| {
+            option_label(ui, s.f_quality);
             for q in ["best", "high", "medium"] {
                 let selected = app.batch_quality == q;
                 if ui.add(theme::choice(crate::ui::i18n::quality(pt, q), selected)).clicked() {
@@ -71,9 +63,11 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
         });
         ui.add_space(12.0);
 
-        if ui.add(theme::accent_button(s.queue_add).min_size(egui::vec2(160.0, 38.0))).clicked() {
-            enqueue_input(app);
-        }
+        ui.horizontal(|ui| {
+            if ui.add(theme::accent_button(s.queue_add).min_size(egui::vec2(160.0, 38.0))).clicked() {
+                enqueue_input(app);
+            }
+        });
     });
 
     ui.add_space(20.0);
@@ -249,6 +243,8 @@ fn enqueue_playlist_fetch(
 }
 
 fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
+    let pt = app.config.lang == crate::ui::i18n::Lang::Pt;
+    let tt = |p: &'static str, e: &'static str| if pt { p } else { e };
     let snapshot: Vec<(
         u64,
         String,
@@ -376,7 +372,7 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                                         }
                                         if *speed > 0.0 {
                                             let eta_txt = if *eta > 0 {
-                                                format!(" · ETA {}:{:02}", eta / 60, eta % 60)
+                                                format!(", ETA {}:{:02}", eta / 60, eta % 60)
                                             } else {
                                                 String::new()
                                             };
@@ -417,80 +413,35 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                             status,
                             JobStatus::Queued | JobStatus::Running | JobStatus::Paused
                         ) {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        egui::RichText::new("\u{e4f6}").color(theme::text()),
-                                    )
-                                    .fill(theme::bg_card())
-                                    .min_size(egui::vec2(30.0, 26.0)),
-                                )
-                                .clicked()
+                            if icon_btn(ui, "\u{e4f6}", s.btn_cancel)
                             {
                                 cancel_id = Some(*id);
                             }
                             if matches!(status, JobStatus::Running) {
-                                if icon_btn(ui, "\u{e39e}") {
+                                if icon_btn(ui, "\u{e39e}", tt("Pausar", "Pause")) {
                                     pause_id = Some(*id);
                                 }
                             } else if matches!(status, JobStatus::Paused) {
-                                if icon_btn(ui, "\u{e3d0}") {
+                                if icon_btn(ui, "\u{e3d0}", tt("Continuar", "Resume")) {
                                     resume_id = Some(*id);
                                 }
                             }
                             if matches!(status, JobStatus::Queued) {
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new("\u{e2de}").color(theme::accent_text()),
-                                        )
-                                        .fill(theme::bg_card())
-                                        .min_size(egui::vec2(26.0, 26.0)),
-                                    )
-                                    .on_hover_text(if app.config.lang == crate::ui::i18n::Lang::Pt {
-                                        "Baixar agora"
-                                    } else {
-                                        "Download now"
-                                    })
-                                    .clicked()
+                                if icon_btn(ui, "\u{e2de}", tt("Baixar agora", "Download now"))
                                 {
                                     top_action = Some(*id);
                                 }
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new("\u{e136}").color(theme::text()),
-                                        )
-                                        .fill(theme::bg_card())
-                                        .min_size(egui::vec2(26.0, 26.0)),
-                                    )
-                                    .clicked()
+                                if icon_btn(ui, "\u{e136}", tt("Descer", "Move down"))
                                 {
                                     move_action = Some((*id, false));
                                 }
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            egui::RichText::new("\u{e13c}").color(theme::text()),
-                                        )
-                                        .fill(theme::bg_card())
-                                        .min_size(egui::vec2(26.0, 26.0)),
-                                    )
-                                    .clicked()
+                                if icon_btn(ui, "\u{e13c}", tt("Subir", "Move up"))
                                 {
                                     move_action = Some((*id, true));
                                 }
                             }
                         } else if matches!(status, JobStatus::Completed(_)) {
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        egui::RichText::new("\u{e24a}").color(theme::text()),
-                                    )
-                                    .fill(theme::bg_card())
-                                    .min_size(egui::vec2(30.0, 26.0)),
-                                )
-                                .clicked()
+                            if icon_btn(ui, "\u{e24a}", s.btn_open_folder)
                             {
                                 if let JobStatus::Completed(path) = status {
                                     if let Some(parent) = std::path::Path::new(path).parent() {
@@ -527,13 +478,8 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
     }
 }
 
-fn icon_btn(ui: &mut egui::Ui, icon: &str) -> bool {
-    ui.add(
-        egui::Button::new(egui::RichText::new(icon).color(theme::text()))
-            .fill(theme::bg_card())
-            .min_size(egui::vec2(26.0, 26.0)),
-    )
-    .clicked()
+fn icon_btn(ui: &mut egui::Ui, icon: &str, tooltip: &str) -> bool {
+    theme::icon_button(ui, icon, 16.0, false, tooltip).clicked()
 }
 
 fn status_label(status: &JobStatus, s: &crate::ui::i18n::Strings) -> (&'static str, egui::Color32) {
@@ -545,6 +491,15 @@ fn status_label(status: &JobStatus, s: &crate::ui::i18n::Strings) -> (&'static s
         JobStatus::Failed(_) => (s.st_failed, theme::danger()),
         JobStatus::Cancelled => (s.st_cancelled, theme::text_faint()),
     }
+}
+
+/// Rótulo de largura fixa: as opções das linhas começam no mesmo ponto.
+fn option_label(ui: &mut egui::Ui, text: &str) {
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(egui::vec2(72.0, 34.0), layout, |ui| {
+        ui.set_min_width(72.0);
+        ui.label(text);
+    });
 }
 
 fn type_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {

@@ -44,6 +44,57 @@ struct Release {
 /// Da mais nova para a mais antiga.
 const RELEASES: &[Release] = &[
     Release {
+        version: "2.7.2",
+        main: &[
+            Item {
+                icon: ic::CURSOR_CLICK,
+                title: ("Um destaque por tela", "One highlight per screen"),
+                text: (
+                    "A cor do tema fica na ação principal. Abas, filtros e itens do menu escolhidos usam um tom neutro.",
+                    "The theme colour is kept for the main action. Selected tabs, filters and menu items use a neutral tone.",
+                ),
+                go: None,
+            },
+            Item {
+                icon: ic::BROOM,
+                title: ("Menos linhas e cores", "Fewer lines and colours"),
+                text: (
+                    "Cartões sem contorno, histórico sem caixa dentro de caixa e capas de reserva em cor chapada, sem degradê.",
+                    "Cards without outlines, a history without boxes inside boxes, and flat placeholder covers with no gradient.",
+                ),
+                go: None,
+            },
+            Item {
+                icon: ic::MUSIC_NOTES,
+                title: ("Tudo na mesma linha", "Everything in line"),
+                text: (
+                    "O filtro da biblioteca se ajusta para os ícones caberem ao lado, e as opções da fila começam no mesmo ponto.",
+                    "The library filter shrinks so the icons fit beside it, and queue options start at the same point.",
+                ),
+                go: None,
+            },
+            Item {
+                icon: ic::CHECK_SQUARE,
+                title: ("Os mesmos controles em todo o app", "The same controls everywhere"),
+                text: (
+                    "Caixas de seleção, estrelas e botões de ícone têm um só desenho. Os botões da fila agora dizem o que fazem.",
+                    "Checkboxes, stars and icon buttons share one design. Queue buttons now say what they do.",
+                ),
+                go: None,
+            },
+            Item {
+                icon: ic::ARTICLE,
+                title: ("Textos mais curtos", "Shorter text"),
+                text: (
+                    "Saíram rótulos repetidos e termos técnicos. \"Limpar temporários\" fica só em Configurações, Sistema, e no Ctrl+K.",
+                    "Repeated labels and technical terms are gone. \"Clear temp files\" is now only in Settings, System, and in Ctrl+K.",
+                ),
+                go: None,
+            },
+        ],
+        more: &[],
+    },
+    Release {
         version: "2.7.1",
         main: &[
             Item {
@@ -116,7 +167,7 @@ const RELEASES: &[Release] = &[
                 go: Some(Try::Playlists),
             },
             Item {
-                icon: ic::SPARKLE,
+                icon: ic::CALENDAR_STAR,
                 title: ("Sua semana e máquina do tempo", "Your week and time machine"),
                 text: (
                     "Toda segunda, uma lista nova. E na retrospectiva, volte a um mês e ouça o que mais tocava, ou salve o cartaz de festival.",
@@ -339,12 +390,12 @@ fn row(ui: &mut Ui, item: &Item, p: bool) -> Option<Try> {
         ui.spacing_mut().item_spacing.x = 16.0;
         let (r, _) = ui.allocate_exact_size(vec2(38.0, 38.0), egui::Sense::hover());
         ui.painter().rect_filled(r, 10, theme::accent_soft());
-        theme::paint_icon(ui.painter(), r.center(), item.icon, egui::FontId::proportional(19.0), theme::accent_text());
+        theme::paint_icon(ui.painter(), r.center(), item.icon, egui::FontId::proportional(18.0), theme::accent_text());
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
-            let title = RichText::new(tr(p, item.title.0, item.title.1)).font(theme::bold_id(15.0));
+            let title = RichText::new(tr(p, item.title.0, item.title.1)).font(theme::bold_id(14.0));
             ui.add(egui::Label::new(title).wrap());
-            let text = RichText::new(tr(p, item.text.0, item.text.1)).size(13.5).color(theme::text_muted());
+            let text = RichText::new(tr(p, item.text.0, item.text.1)).size(13.0).color(theme::text_muted());
             ui.add(egui::Label::new(text).wrap());
             if let Some(t) = item.go {
                 let label = RichText::new(tr(p, "Experimentar", "Try it")).size(13.0).color(theme::accent_text());
@@ -410,12 +461,12 @@ mod tests {
 
     #[test]
     fn news_show_once_after_an_update_and_never_on_a_new_install() {
-        assert_eq!(since("", "2.6.0"), [2], "quem vem da 2.5, que não guardava a versão vista");
-        assert_eq!(since("2.5.0", "2.7.0"), [1, 2], "pulou uma versão");
+        assert_eq!(since("", "2.6.0"), [3], "quem vem da 2.5, que não guardava a versão vista");
+        assert_eq!(since("2.5.0", "2.7.0"), [2, 3], "pulou uma versão");
         assert_eq!(since("2.6.0", "2.6.0"), Vec::<usize>::new());
         assert_eq!(since("2.5.0", "2.5.9"), Vec::<usize>::new(), "nada do futuro");
         let mut c = Config { onboarded: true, seen_version: "2.6.0".into(), ..Default::default() };
-        assert_eq!(at_start(&mut c).shown, [0, 1]);
+        assert_eq!(at_start(&mut c).shown, [0, 1, 2]);
         assert!(at_start(&mut c).shown.is_empty(), "uma vez só");
         let mut c = Config { onboarded: false, ..Default::default() };
         assert!(at_start(&mut c).shown.is_empty(), "instalação nova");

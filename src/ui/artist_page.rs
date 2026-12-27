@@ -66,7 +66,7 @@ pub fn render(app: &mut App, ui: &mut Ui, name: &str) {
         let time = if h > 0 { format!("{h} h {m:02} min") } else { format!("{m} min") };
         if p { format!("você ouviu {time}") } else { format!("you listened to {time}") }
     });
-    let more = library_tab::hero(app, ui, &cover, tr(p, "Artista", "Artist"), &artist.name, &all, extra);
+    let more = library_tab::hero(app, ui, &cover, &artist.name, &all, extra);
     if let Some(r) = more {
         egui::Popup::menu(&r).show(|ui| menu(app, ui, &artist.name));
     }
@@ -135,7 +135,7 @@ fn render_unknown(app: &mut App, ui: &mut Ui, p: bool) {
         return;
     }
     let name = tr(p, "Desconhecido", "Unknown");
-    library_tab::hero(app, ui, &widgets::CoverRef::artist(None, None), tr(p, "Artista", "Artist"), name, &ids, None);
+    library_tab::hero(app, ui, &widgets::CoverRef::artist(None, None), name, &ids, None);
     ui.add_space(14.0);
     library_tab::track_list(app, ui, &ids, name, None);
 }
@@ -277,7 +277,7 @@ pub fn render_dialogs(app: &mut App, ctx: &egui::Context) {
                 let list: Vec<String> = names.lines().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
                 let undo = remember(app, &raw, "whole");
                 app.music.lib.set_artist_split(&raw, &list);
-                app.toast_with(if p { format!("Artistas: {}", list.join(" · ")) } else { format!("Artists: {}", list.join(" · ")) }, undo);
+                app.toast_with(if p { format!("Artistas: {}", list.join(", ")) } else { format!("Artists: {}", list.join(", ")) }, undo);
             }
             Some(false) => {}
             None => app.lib.artist.dialog = Some(Dialog::Split { raw, names }),
@@ -360,7 +360,7 @@ fn rules_dialog(app: &mut App, ctx: &egui::Context, p: bool) {
     for (k, names) in &r.whole {
         let text = match &names[..] {
             [one] => format!("{one}: {}", tr(p, "um artista só", "a single artist")),
-            many => format!("{k} → {}", many.join(" · ")),
+            many => format!("{k} → {}", many.join(", ")),
         };
         lines.push((text, k.clone(), "whole"));
     }

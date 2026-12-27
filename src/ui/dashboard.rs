@@ -212,9 +212,9 @@ fn render_orphans(app: &mut App, ctx: &egui::Context) {
             ui.set_width(580.0);
             ui.label(
                 egui::RichText::new(format!(
-                    "{} {}",
-                    list.len(),
-                    if pt { "arquivo(s) fora do histórico" } else { "file(s) not in history" }
+                    "{}: {}",
+                    if pt { "Arquivos fora do histórico" } else { "Files not in history" },
+                    list.len()
                 ))
                 .color(theme::text_muted())
                 .size(12.0),
@@ -684,7 +684,7 @@ fn render_inspector(app: &mut App, ctx: &egui::Context) {
                     .spacing(egui::vec2(14.0, 6.0))
                     .show(ui, |ui| {
                         for h in ["ID", "Ext", if pt { "Tipo" } else { "Kind" }, if pt { "Resolução" } else { "Res" }, "FPS", "Codec", "Bitrate", if pt { "Tamanho" } else { "Size" }] {
-                            ui.label(egui::RichText::new(h).color(theme::accent_text()).family(theme::bold()).size(12.0));
+                            ui.label(egui::RichText::new(h).color(theme::text_muted()).family(theme::bold()).size(12.0));
                         }
                         ui.end_row();
                         for r in &rows {
@@ -731,11 +731,11 @@ fn render_toasts(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
                 for t in app.toasts.iter().rev() {
-                    let accent = if t.error { theme::danger() } else { theme::accent() };
+                    let line = if t.error { theme::danger() } else { theme::border() };
                     egui::Frame::NONE
                         .fill(theme::bg_card())
                         .corner_radius(egui::CornerRadius::same(8))
-                        .stroke(egui::Stroke::new(1.0_f32, accent))
+                        .stroke(egui::Stroke::new(1.0_f32, line))
                         .inner_margin(egui::Margin::symmetric(14, 10))
                         .show(ui, |ui| {
                             ui.set_max_width(360.0);
@@ -835,7 +835,7 @@ fn render_preview(
     if media_type == MediaType::Video && !pv.resolutions.is_empty() {
         let tops: Vec<String> = pv.resolutions.iter().take(5).map(|h| format!("{}p", h)).collect();
         ui.label(
-            egui::RichText::new(format!("{} {}", s.prev_resolutions, tops.join(" · ")))
+            egui::RichText::new(format!("{} {}", s.prev_resolutions, tops.join(", ")))
                 .color(theme::text_faint())
                 .size(12.0),
         );
@@ -1003,10 +1003,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                         ui.add_space(12.0);
                         if ui
                             .add(
-                                egui::Button::new(
-                                    egui::RichText::new(s.btn_cancel).color(theme::text()),
-                                )
-                                .fill(theme::bg_card()),
+                                theme::ghost_button(s.btn_cancel),
                             )
                             .clicked()
                         {
@@ -1104,11 +1101,6 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                 .resizable(false)
                 .fixed_size([win_width, win_height])
                 .show(ctx, |ui| {
-                    ui.label(
-                        egui::RichText::new(window_title).size(18.0).color(theme::accent_text()),
-                    );
-                    ui.separator();
-                    ui.add_space(6.0);
 
                     egui::ScrollArea::vertical()
                         .max_height(scroll_height)
@@ -1157,8 +1149,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                         new_folder_path = std::path::PathBuf::from(&path_edit);
                         if ui
                             .add(
-                                egui::Button::new(egui::RichText::new("\u{e24a}").color(theme::on_accent()))
-                                    .fill(theme::accent()),
+                                theme::ghost_button("\u{e24a}"),
                             )
                             .clicked()
                         {
@@ -1217,9 +1208,9 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                         ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new(if pt {
-                                format!("\u{e272}  Motor: {}  ·  troque em Configurações para mais fidelidade", eng)
+                                format!("\u{e272}  Motor: {}. Troque em Configurações para mais fidelidade", eng)
                             } else {
-                                format!("\u{e272}  Engine: {}  ·  change it in Settings for higher fidelity", eng)
+                                format!("\u{e272}  Engine: {}. Change it in Settings for higher fidelity", eng)
                             })
                             .color(theme::text_faint())
                             .size(12.0),
@@ -1398,9 +1389,9 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                         &mut new_live_from_start,
                                         true,
                                         if pt {
-                                            "Desde o início (DVR) — pode ser enorme em lives longas"
+                                            "Desde o início (DVR). Pode ser enorme em lives longas"
                                         } else {
-                                            "From the start (DVR) — can be huge on long lives"
+                                            "From the start (DVR). Can be huge on long lives"
                                         },
                                     );
                                 });
@@ -1414,8 +1405,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                     ui.horizontal(|ui| {
                     if ui
                         .add(
-                            egui::Button::new(egui::RichText::new(s.btn_cancel).color(theme::text()))
-                                .fill(theme::bg_card()),
+                            theme::ghost_button(s.btn_cancel),
                         )
                         .clicked()
                     {
@@ -1425,8 +1415,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                     let confirm_label = if is_convert { s.btn_convert } else { s.btn_confirm };
                     if ui
                         .add(
-                            egui::Button::new(egui::RichText::new(confirm_label).color(theme::on_accent()))
-                                .fill(theme::accent())
+                            theme::accent_button(confirm_label)
                                 .min_size(egui::vec2(200.0, 36.0)),
                         )
                         .clicked()
@@ -1711,7 +1700,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                 .unwrap_or(0);
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "\u{e19a} {:02}:{:02}:{:02}   ·   \u{e248} {}",
+                                    "\u{e19a} {:02}:{:02}:{:02}    \u{e248} {}",
                                     elapsed / 3600,
                                     (elapsed % 3600) / 60,
                                     elapsed % 60,
@@ -1733,11 +1722,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                             ui.horizontal(|ui| {
                                 if ui
                                     .add(
-                                        egui::Button::new(
-                                            egui::RichText::new(s.live_stop_save)
-                                            .color(theme::on_accent()),
-                                        )
-                                        .fill(theme::accent())
+                                        theme::accent_button(s.live_stop_save)
                                         .min_size(egui::vec2(150.0, 34.0)),
                                     )
                                     .clicked()
@@ -1746,11 +1731,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                 }
                                 if ui
                                     .add(
-                                        egui::Button::new(
-                                            egui::RichText::new(s.live_discard)
-                                            .color(theme::text()),
-                                        )
-                                        .fill(theme::bg_card()),
+                                        theme::ghost_button(s.live_discard),
                                     )
                                     .clicked()
                                 {
@@ -1848,10 +1829,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                             ui.add_space(8.0);
                             if ui
                                 .add(
-                                    egui::Button::new(
-                                        egui::RichText::new(s.btn_cancel_dl).color(theme::text()),
-                                    )
-                                    .fill(theme::bg_card()),
+                                    theme::ghost_button(s.btn_cancel_dl),
                                 )
                                 .clicked()
                             {
@@ -1876,19 +1854,12 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                 .fixed_size([400.0, 140.0])
                 .show(ctx, |ui: &mut egui::Ui| {
                     ui.vertical_centered(|ui: &mut egui::Ui| {
-                        ui.label(
-                            egui::RichText::new(s.dl_completed)
-                                .color(theme::accent_text())
-                                .size(16.0),
-                        );
-                        ui.add_space(8.0);
                         ui.label(format!("{} {}", s.dl_saved, path));
                         ui.add_space(12.0);
                         ui.horizontal(|ui: &mut egui::Ui| {
                             if ui
                                 .add(
-                                    egui::Button::new(egui::RichText::new(s.btn_open_folder).color(theme::on_accent()))
-                                        .fill(theme::accent()),
+                                    theme::accent_button(s.btn_open_folder),
                                 )
                                 .clicked()
                             {
@@ -1896,8 +1867,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                             }
                             if ui
                                 .add(
-                                    egui::Button::new(egui::RichText::new(s.btn_close).color(theme::text()))
-                                        .fill(theme::bg_card()),
+                                    theme::ghost_button(s.btn_close),
                                 )
                                 .clicked()
                             {
@@ -1926,8 +1896,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                         ui.add_space(12.0);
                         if ui
                             .add(
-                                egui::Button::new(egui::RichText::new(s.btn_close).color(theme::on_accent()))
-                                    .fill(theme::accent()),
+                                theme::accent_button(s.btn_close),
                             )
                             .clicked()
                         {

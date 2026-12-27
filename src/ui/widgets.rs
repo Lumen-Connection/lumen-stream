@@ -38,7 +38,7 @@ pub fn clock(ms: u64) -> String {
     }
 }
 
-/// "12 músicas · 48 min"
+/// "12 músicas, 48 min"
 pub fn summary(pt: bool, count: usize, ms: i64) -> String {
     let noun = match (pt, count) {
         (true, 1) => "música",
@@ -50,8 +50,8 @@ pub fn summary(pt: bool, count: usize, ms: i64) -> String {
     match (count, min) {
         (0, _) => format!("0 {noun}"),
         (n, 0) => format!("{n} {noun}"),
-        (n, m) if m < 60 => format!("{n} {noun} · {m} min"),
-        (n, m) => format!("{n} {noun} · {} h {:02} min", m / 60, m % 60),
+        (n, m) if m < 60 => format!("{n} {noun}, {m} min"),
+        (n, m) => format!("{n} {noun}, {} h {:02} min", m / 60, m % 60),
     }
 }
 
@@ -64,7 +64,7 @@ pub fn artist_label(t: &Track, pt: bool) -> &str {
     if t.artist.is_empty() { tr(pt, "Artista desconhecido", "Unknown artist") } else { &t.artist }
 }
 
-/// O que desenhar no lugar da capa, com o degradê de reserva.
+/// O que desenhar no lugar da capa, com a cor de reserva.
 #[derive(Clone)]
 pub struct CoverRef {
     pub art: Option<Art>,
@@ -102,8 +102,13 @@ impl CoverRef {
     }
 
     pub fn liked() -> Self {
-        let a = theme::accent();
-        CoverRef { art: None, colors: (a, palettes::mix(a, Color32::BLACK, 0.45)), icon: ic::HEART, round: false }
+        Self::tile(ic::HEART)
+    }
+
+    /// Lista do app, sem capa própria: ícone sobre um tom discreto do destaque.
+    pub fn tile(icon: &'static str) -> Self {
+        let tone = palettes::mix(theme::bg_card(), theme::accent(), 0.30);
+        CoverRef { art: None, colors: (tone, tone), icon, round: false }
     }
 }
 
@@ -130,15 +135,6 @@ pub fn square_texture(ctx: &egui::Context, bytes: &[u8]) -> Option<egui::Texture
     Some(ctx.load_texture("capa nova", color, egui::TextureOptions::LINEAR))
 }
 
-/// Degradê em diagonal, de `a` (canto de cima) a `b`. Os texels da textura 2×2 têm o
-/// centro em 0,25 e 0,75: usar a borda toda deixaria faixas de cor chapada.
-pub fn paint_gradient(ui: &Ui, covers: &mut Covers, rect: Rect, rounding: u8, colors: (Color32, Color32)) {
-    let tex = covers.gradient(ui.ctx(), colors);
-    let uv = Rect::from_min_max(pos2(0.25, 0.25), pos2(0.75, 0.75));
-    let shape = egui::epaint::RectShape::filled(rect, CornerRadius::same(rounding), Color32::WHITE);
-    ui.painter().add(shape.with_texture(tex, uv));
-}
-
 pub fn paint_cover(ui: &Ui, covers: &mut Covers, rect: Rect, rounding: u8, c: &CoverRef) {
     if !ui.is_rect_visible(rect) {
         return;
@@ -147,13 +143,15 @@ pub fn paint_cover(ui: &Ui, covers: &mut Covers, rect: Rect, rounding: u8, c: &C
     if let Some(cover) = c.art.as_ref().and_then(|a| covers.get(a)) {
         return paint_texture(ui.painter(), rect, rounding, cover.tex.id(), Color32::WHITE);
     }
-    paint_gradient(ui, covers, rect, rounding, c.colors);
+    // Sem imagem, uma cor chapada: o meio-termo do par da faixa.
+    let fill = palettes::mix(c.colors.0, c.colors.1, 0.5);
+    ui.painter().rect_filled(rect, CornerRadius::same(rounding), fill);
     theme::paint_icon(
         ui.painter(),
         rect.center(),
         c.icon,
         FontId::new(rect.height() * 0.4, theme::fill_family()),
-        Color32::from_white_alpha(225),
+        palettes::on_color(fill).gamma_multiply(0.88),
     );
 }
 
@@ -241,7 +239,7 @@ pub fn cover_card(
             ui.painter().galley(pos2(x, y), g, color);
         };
         line(heading, theme::bold_id(14.0), theme::text(), art.max.y + 8.0);
-        line(sub, FontId::proportional(12.5), theme::text_muted(), art.max.y + 28.0);
+        line(sub, FontId::proportional(12.0), theme::text_muted(), art.max.y + 28.0);
         if hot {
             let side = 40.0;
             let at = Rect::from_center_size(art.max - Vec2::splat(side / 2.0 + 8.0), Vec2::splat(side));
@@ -360,8 +358,8 @@ mod tests {
         assert_eq!(clock(0), "0:00");
         assert_eq!(clock(65_999), "1:05");
         assert_eq!(clock(3_661_000), "1:01:01");
-        assert_eq!(summary(true, 1, 180_000), "1 música · 3 min");
-        assert_eq!(summary(false, 20, 3_900_000), "20 songs · 1 h 05 min");
+        assert_eq!(summary(true, 1, 180_000), "1 música, 3 min");
+        assert_eq!(summary(false, 20, 3_900_000), "20 songs, 1 h 05 min");
         assert_eq!(summary(true, 0, 0), "0 músicas");
     }
 

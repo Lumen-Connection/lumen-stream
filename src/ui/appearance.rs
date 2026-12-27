@@ -104,7 +104,7 @@ fn gallery(app: &mut App, ui: &mut Ui) {
     });
 
     ui.horizontal_wrapped(|ui| {
-        crate::ui::widgets::row_label(ui, RichText::new(tr(p, "Tema", "Theme")).font(theme::bold_id(12.5)).color(theme::text_muted()));
+        crate::ui::widgets::row_label(ui, RichText::new(tr(p, "Tema", "Theme")).font(theme::bold_id(12.0)).color(theme::text_muted()));
         ui.add_space(6.0);
         for (k, label) in [
             (Kind::All, tr(p, "Todos", "All")),
@@ -400,7 +400,7 @@ pub fn render_editor(app: &mut App, ctx: &egui::Context) {
                     theme::color_button(ui, color);
                     ui.label(label);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(palettes::to_hex(*color)).size(12.5).color(theme::text_muted()));
+                        ui.label(RichText::new(palettes::to_hex(*color)).size(12.0).color(theme::text_muted()));
                     });
                 });
             }
