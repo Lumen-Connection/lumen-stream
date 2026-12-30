@@ -181,7 +181,7 @@ fn section(ui: &mut egui::Ui, title: &str) {
             .size(12.0)
             .family(theme::bold()),
     );
-    ui.add_space(6.0);
+    ui.add_space(8.0);
 }
 
 fn kv(ui: &mut egui::Ui, label: &str, value: String) {
@@ -199,7 +199,7 @@ fn kv(ui: &mut egui::Ui, label: &str, value: String) {
             );
         });
     });
-    ui.add_space(3.0);
+    ui.add_space(4.0);
 }
 
 fn bar_row(ui: &mut egui::Ui, label: &str, count: i64, max: i64) {

@@ -17,7 +17,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 .desired_width(f32::INFINITY)
                 .text_color(theme::text()),
         );
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         ui.horizontal_wrapped(|ui| {
             option_label(ui, s.queue_type);
@@ -30,7 +30,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 app.batch_format = app.config.video_format.clone();
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
         let formats: Vec<(&str, &str)> = if app.batch_media_type == MediaType::Music {
             vec![("mp3", "mp3"), ("m4a", "m4a"), ("opus", "opus"), ("flac", "flac")]
@@ -50,7 +50,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 }
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
         ui.horizontal_wrapped(|ui| {
             option_label(ui, s.f_quality);
@@ -291,7 +291,7 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
             }
         });
     });
-    ui.add_space(10.0);
+    ui.add_space(8.0);
 
     if snapshot.is_empty() {
         theme::card_frame().show(ui, |ui| {
@@ -302,6 +302,7 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
     }
 
     let mut cancel_id: Option<u64> = None;
+    let mut retry_id: Option<u64> = None;
     let mut move_action: Option<(u64, bool)> = None;
     let mut top_action: Option<u64> = None;
     let mut pause_id: Option<u64> = None;
@@ -392,11 +393,9 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                                 }
                             }
                             JobStatus::Failed(e) => {
-                                ui.label(
-                                    egui::RichText::new(truncate(e, 70))
-                                        .color(theme::danger())
-                                        .size(12.0),
-                                );
+                                let why = crate::download::engine::explain(e, app.config.lang == crate::ui::i18n::Lang::Pt);
+                                let text = egui::RichText::new(&why).color(theme::danger()).size(12.0);
+                                ui.add(egui::Label::new(text).truncate()).on_hover_text(&why);
                             }
                             _ => {
                                 ui.label(
@@ -440,6 +439,10 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
                                     move_action = Some((*id, true));
                                 }
                             }
+                        } else if matches!(status, JobStatus::Failed(_) | JobStatus::Cancelled) {
+                            if icon_btn(ui, egui_phosphor::regular::ARROW_CLOCKWISE, tt("Tentar de novo", "Try again")) {
+                                retry_id = Some(*id);
+                            }
                         } else if matches!(status, JobStatus::Completed(_)) {
                             if icon_btn(ui, "\u{e24a}", s.btn_open_folder)
                             {
@@ -459,6 +462,9 @@ fn render_jobs(app: &mut App, ui: &mut egui::Ui, s: &crate::ui::i18n::Strings) {
 
     if let Some(id) = cancel_id {
         app.queue.cancel(id);
+    }
+    if let Some(id) = retry_id {
+        app.queue.retry(id);
     }
     if let Some(id) = pause_id {
         app.queue.pause(id);

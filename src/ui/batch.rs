@@ -395,7 +395,7 @@ fn cover(ui: &mut Ui, ed: &mut Edit, p: bool, out: &mut Option<Act>) {
     match &ed.preview {
         Some(tex) => widgets::paint_texture(ui.painter(), rect, 12, tex.id(), egui::Color32::WHITE),
         None => {
-            ui.painter().rect_filled(rect, egui::CornerRadius::same(12), theme::bg_card_hover());
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(theme::radius::MD), theme::bg_card_hover());
             theme::paint_icon(ui.painter(), rect.center(), ic::IMAGE, FontId::proportional(34.0), theme::text_faint());
         }
     }

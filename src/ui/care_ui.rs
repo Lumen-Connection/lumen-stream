@@ -97,7 +97,7 @@ pub fn render_page(app: &mut App, ui: &mut Ui) {
         let ids = lacking(app, gap);
         theme::page_header(ui, name, "");
         ui.label(RichText::new(widgets::summary(p, ids.len(), 0)).color(theme::text_muted()));
-        ui.add_space(10.0);
+        ui.add_space(8.0);
         search_box(app, ui, 260.0);
         ui.add_space(8.0);
         let ids = filter_ids(app, ids);
@@ -304,7 +304,7 @@ fn ask_dialog(app: &mut App, ctx: &egui::Context) {
             let s = if p { format!("{n} músicas, uns {min} min. Dá para continuar ouvindo.") } else { format!("{n} songs, about {min} min. You can keep listening.") };
             ui.label(s);
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let mut out = None;
         ui.horizontal(|ui| {
             if ui.add_enabled(ready, theme::accent_button(tr(p, "Buscar", "Search"))).clicked() {
@@ -398,7 +398,7 @@ fn review_dialog(app: &mut App, ctx: &egui::Context) {
                 }
             });
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let on = list.iter().filter(|s| s.on).count();
         let mut out = None;
         ui.horizontal(|ui| {
@@ -426,7 +426,7 @@ fn review_dialog(app: &mut App, ctx: &egui::Context) {
             let fills = chosen.iter().map(|s| (s.track.id, changes(&s.track, &s.found, replace))).filter(|x| x.1 != Fill::default());
             let fills: Vec<_> = fills.collect();
             if fills.is_empty() {
-                return app.toast(tr(p, "Créditos guardados", "Credits saved"), false);
+                return;
             }
             batch::fill(app, fills);
         }
@@ -454,7 +454,7 @@ fn suggestion(ui: &mut Ui, s: &mut Suggestion, replace: bool, p: bool) {
             ui.add(egui::Label::new(RichText::new(what).size(13.0).color(theme::text_muted())).wrap());
         });
     });
-    ui.add_space(6.0);
+    ui.add_space(8.0);
 }
 
 #[cfg(test)]

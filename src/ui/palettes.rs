@@ -247,6 +247,50 @@ impl Colors {
     }
 }
 
+impl Seed {
+    /// O tema banhado na cor de uma capa: continua claro ou escuro, e o contraste
+    /// segue garantido por `Colors::from_seed`.
+    pub fn bathed(&self, cover: Color32) -> Seed {
+        let (pole, deep, near, light) = if self.is_dark() {
+            (Color32::BLACK, 0.28, 0.42, Color32::WHITE)
+        } else {
+            (Color32::WHITE, 0.16, 0.07, Color32::BLACK)
+        };
+        let bg = mix(self.bg, mix(pole, cover, deep), 0.88);
+        Seed {
+            bg,
+            card: mix(self.card, mix(pole, cover, near), 0.88),
+            muted: mix(self.text, bg, 0.32),
+            accent: mix(cover, light, 0.35),
+            ..*self
+        }
+    }
+}
+
+impl Colors {
+    /// Entre duas paletas, para a troca de capa passar em vez de saltar.
+    pub fn between(a: &Colors, b: &Colors, t: f32) -> Colors {
+        let m = |x: Color32, y: Color32| mix(x, y, t);
+        Colors {
+            dark: b.dark,
+            bg: m(a.bg, b.bg),
+            sidebar: m(a.sidebar, b.sidebar),
+            card: m(a.card, b.card),
+            hover: m(a.hover, b.hover),
+            input: m(a.input, b.input),
+            border: m(a.border, b.border),
+            text: m(a.text, b.text),
+            muted: m(a.muted, b.muted),
+            faint: m(a.faint, b.faint),
+            accent: m(a.accent, b.accent),
+            accent_text: m(a.accent_text, b.accent_text),
+            accent_soft: m(a.accent_soft, b.accent_soft),
+            on_accent: m(a.on_accent, b.on_accent),
+            danger: m(a.danger, b.danger),
+        }
+    }
+}
+
 /// Mistura em sRGB: `t = 0` devolve `a`, `t = 1` devolve `b`.
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let m = |x: u8, y: u8| {
@@ -391,6 +435,26 @@ mod tests {
                     }
                     assert!(contrast(k.on_accent, k.accent) >= AA_LARGE, "{} botão", p.id);
                     assert_eq!(k.dark, p.seed.is_dark());
+                }
+            }
+        }
+    }
+
+    // A mesma garantia com o tema banhado em qualquer cor de capa.
+    #[test]
+    fn every_palette_is_readable_bathed_in_any_cover() {
+        for p in BUILT_IN {
+            for hue in 0..24 {
+                for (s, v) in [(0.5, 0.7), (0.85, 0.7), (0.5, 0.95), (0.85, 0.95)] {
+                    let cover = Color32::from(egui::ecolor::Hsva::new(hue as f32 / 24.0, s, v, 1.0));
+                    let k = Colors::from_seed(&p.seed.bathed(cover), None, false);
+                    assert_eq!(k.dark, p.seed.is_dark(), "{} {hue}", p.id);
+                    for g in [k.bg, k.card, k.sidebar, k.hover] {
+                        assert!(contrast(k.text, g) >= AA, "{} texto {hue}", p.id);
+                        assert!(contrast(k.muted, g) >= AA, "{} suave {hue}", p.id);
+                        assert!(contrast(k.accent_text, g) >= AA, "{} destaque {hue}", p.id);
+                    }
+                    assert!(contrast(k.on_accent, k.accent) >= AA_LARGE, "{} botão {hue}", p.id);
                 }
             }
         }

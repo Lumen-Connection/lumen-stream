@@ -37,6 +37,29 @@ pub fn activate(ctx: &egui::Context, c: Colors) {
     apply(ctx);
 }
 
+/// Se o sistema pede animações. Quem as desliga no Windows não as vê aqui também.
+pub fn motion() -> bool {
+    #[cfg(windows)]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| {
+            #[link(name = "user32")]
+            unsafe extern "system" {
+                fn SystemParametersInfoW(action: u32, param: u32, out: *mut std::ffi::c_void, flags: u32) -> i32;
+            }
+            const GET_CLIENT_AREA_ANIMATION: u32 = 0x1042;
+            let mut on: i32 = 1;
+            // SAFETY: esta ação só escreve um BOOL (i32) no ponteiro, que vive até o fim da chamada.
+            let ok = unsafe { SystemParametersInfoW(GET_CLIENT_AREA_ANIMATION, 0, (&raw mut on).cast(), 0) };
+            ok == 0 || on != 0
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
 pub fn bg_app() -> Color32 {
     colors().bg
 }
@@ -226,12 +249,19 @@ fn rajdhani_tweak() -> egui::FontTweak {
 /// Ligado pelo tema que pede cantos quase retos.
 static SHARP: AtomicBool = AtomicBool::new(false);
 
+/// Os três cantos do app. Dentro de um cartão `LG` com folga de 8, o canto é `SM`.
+pub mod radius {
+    pub const SM: u8 = 8;
+    pub const MD: u8 = 12;
+    pub const LG: u8 = 16;
+}
+
 pub fn card_rounding() -> u8 {
-    if SHARP.load(Ordering::Relaxed) { 2 } else { 14 }
+    if SHARP.load(Ordering::Relaxed) { 2 } else { radius::LG }
 }
 
 pub fn widget_rounding() -> u8 {
-    if SHARP.load(Ordering::Relaxed) { 1 } else { 9 }
+    if SHARP.load(Ordering::Relaxed) { 1 } else { radius::SM }
 }
 
 pub fn apply(ctx: &egui::Context) {
@@ -251,8 +281,8 @@ pub fn apply(ctx: &egui::Context) {
 
     v.window_fill = k.card;
     v.window_stroke = Stroke::new(1.0_f32, k.border);
-    v.window_corner_radius = CornerRadius::same(16);
-    v.menu_corner_radius = CornerRadius::same(12);
+    v.window_corner_radius = CornerRadius::same(radius::LG);
+    v.menu_corner_radius = CornerRadius::same(radius::MD);
     v.window_shadow = egui::epaint::Shadow {
         offset: [0, 12],
         blur: 32,

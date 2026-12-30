@@ -111,7 +111,7 @@ fn pick_batch(app: &mut App) {
     if formats.is_empty() {
         let mut op = app.operation.lock().unwrap();
         op.phase = DownloadPhase::Failed(
-            "Nenhum formato serve para todos esses arquivos. Escolha arquivos do mesmo tipo.".to_string(),
+            crate::download::engine::MIXED.to_string(),
         );
         return;
     }
@@ -209,7 +209,7 @@ fn start_batch_convert(app: &mut App) {
     app.download_task = Some(tokio::spawn(async move {
         let Some(eng) = engine else {
             op_state.lock().unwrap().phase =
-                DownloadPhase::Failed("Engine não inicializado".to_string());
+                DownloadPhase::Failed("O motor ainda está iniciando. Espere alguns segundos e tente de novo.".to_string());
             return;
         };
         let total = files.len();
@@ -267,7 +267,7 @@ fn start_batch_convert(app: &mut App) {
         }
         let mut op = op_state.lock().unwrap();
         if errors == total {
-            op.phase = DownloadPhase::Failed("Falha ao converter os arquivos.".to_string());
+            op.phase = DownloadPhase::Failed(crate::download::engine::NOT_CONVERTED.to_string());
         } else {
             op.phase = DownloadPhase::Completed(last_path);
         }
@@ -335,7 +335,7 @@ fn images_to_pdf_flow(app: &mut App) {
             },
             None => {
                 op_state.lock().unwrap().phase =
-                    DownloadPhase::Failed("Engine não inicializado".to_string());
+                    DownloadPhase::Failed("O motor ainda está iniciando. Espere alguns segundos e tente de novo.".to_string());
             }
         }
     }));
@@ -364,7 +364,7 @@ fn extract_frames_flow(app: &mut App) {
     app.download_task = Some(tokio::spawn(async move {
         let Some(eng) = engine else {
             op_state.lock().unwrap().phase =
-                DownloadPhase::Failed("Engine não inicializado".to_string());
+                DownloadPhase::Failed("O motor ainda está iniciando. Espere alguns segundos e tente de novo.".to_string());
             return;
         };
         match eng.extract_frames(&file.to_string_lossy(), 1).await {
@@ -490,7 +490,7 @@ pub fn transcribe_song(app: &mut App, file: std::path::PathBuf) {
     }
     app.download_task = Some(tokio::spawn(async move {
         let Some(eng) = engine else {
-            op_state.lock().unwrap().phase = DownloadPhase::Failed("Engine não inicializado".to_string());
+            op_state.lock().unwrap().phase = DownloadPhase::Failed("O motor ainda está iniciando. Espere alguns segundos e tente de novo.".to_string());
             return;
         };
         match eng.transcribe_lrc(&file.to_string_lossy(), "", translate).await {
@@ -537,7 +537,7 @@ pub fn transcribe_file(app: &mut App, file: std::path::PathBuf) {
     app.download_task = Some(tokio::spawn(async move {
         let Some(eng) = engine else {
             op_state.lock().unwrap().phase =
-                DownloadPhase::Failed("Engine não inicializado".to_string());
+                DownloadPhase::Failed("O motor ainda está iniciando. Espere alguns segundos e tente de novo.".to_string());
             return;
         };
         match eng.transcribe(&file.to_string_lossy(), "", translate).await {
@@ -580,10 +580,11 @@ pub fn configure_for_file(app: &mut App, picked: std::path::PathBuf) {
 
     if formats.is_empty() {
         let mut op = app.operation.lock().unwrap();
-        op.phase = DownloadPhase::Failed(format!(
-            "Tipo de arquivo \".{}\" não suportado para conversão.",
-            src_ext
-        ));
+        op.phase = DownloadPhase::Failed(if app.config.lang == crate::ui::i18n::Lang::Pt {
+            format!("O Volumen não converte arquivos .{src_ext}. Escolha um vídeo, áudio, imagem ou documento.")
+        } else {
+            format!("Volumen can't convert .{src_ext} files. Pick a video, audio, image or document.")
+        });
         return;
     }
 
@@ -858,7 +859,7 @@ fn watermark_batch_flow(app: &mut App) {
     app.download_task = Some(tokio::spawn(async move {
         let Some(eng) = engine else {
             op_state.lock().unwrap().phase =
-                DownloadPhase::Failed("Engine não inicializado".to_string());
+                DownloadPhase::Failed("O motor ainda está iniciando. Espere alguns segundos e tente de novo.".to_string());
             return;
         };
         let db = crate::db::database::Database::open(&db_path);
@@ -916,7 +917,7 @@ fn watermark_batch_flow(app: &mut App) {
             op.phase = DownloadPhase::Completed(last_ok.unwrap_or_else(|| format!("{} vídeos", done)));
         } else {
             op.phase = DownloadPhase::Failed(
-                last_err.unwrap_or_else(|| "nenhum vídeo processado".to_string()),
+                last_err.unwrap_or_else(|| crate::download::engine::NO_VIDEO_DONE.to_string()),
             );
         }
     }));
@@ -959,7 +960,7 @@ fn watermark_flow(app: &mut App) {
     app.download_task = Some(tokio::spawn(async move {
         let Some(eng) = engine else {
             op_state.lock().unwrap().phase =
-                DownloadPhase::Failed("Engine não inicializado".to_string());
+                DownloadPhase::Failed("O motor ainda está iniciando. Espere alguns segundos e tente de novo.".to_string());
             return;
         };
         match eng
@@ -1306,7 +1307,7 @@ fn image_batch_run(app: &mut App) {
     app.download_task = Some(tokio::spawn(async move {
         let Some(eng) = engine else {
             op_state.lock().unwrap().phase =
-                DownloadPhase::Failed("Engine não inicializado".to_string());
+                DownloadPhase::Failed("O motor ainda está iniciando. Espere alguns segundos e tente de novo.".to_string());
             return;
         };
         let op_cb = op_state.clone();
@@ -1578,7 +1579,7 @@ where
     app.download_task = Some(tokio::spawn(async move {
         let Some(eng) = engine else {
             op_state.lock().unwrap().phase =
-                DownloadPhase::Failed("Engine não inicializado".to_string());
+                DownloadPhase::Failed("O motor ainda está iniciando. Espere alguns segundos e tente de novo.".to_string());
             return;
         };
         match make(eng).await {

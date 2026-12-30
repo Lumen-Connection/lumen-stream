@@ -47,39 +47,82 @@ pub fn is_http_403(stderr: &str) -> bool {
     low.contains("http error 403") || low.contains("403 forbidden")
 }
 
+// O que aconteceu e o que fazer, em português; `explain` passa para o inglês.
+const BOT: &str = "O YouTube pediu para confirmar que não é um robô. Espere um pouco e tente de novo, ou use outra rede.";
+const PRIVATE: &str = "Este vídeo é privado ou exige login. Use um link público.";
+const AGE: &str = "Este vídeo tem restrição de idade e só abre com login. Use outro link.";
+const GONE: &str = "Este vídeo saiu do ar ou não está disponível no seu país. Use outro link.";
+const NO_FORMAT: &str = "Este vídeo não tem a qualidade pedida. Escolha outra e baixe de novo.";
+const SPOTIFY: &str = "Link do Spotify: use a Fila com a playlist ou faixa. O áudio é buscado no YouTube.";
+const UNSUPPORTED: &str = "O Volumen não baixa deste endereço. Confira o link ou use o de outro site.";
+const NOT_FOUND: &str = "Não há nada neste endereço (404). Confira se o link está inteiro.";
+/// Os do app, fora do yt-dlp.
+pub const BAD_LINK: &str = "Este link não é válido. Cole o endereço inteiro, como https://exemplo.com/video.";
+pub const MIXED: &str = "Nenhum formato serve para todos esses arquivos. Escolha arquivos do mesmo tipo.";
+pub const NOT_CONVERTED: &str = "Nenhum arquivo foi convertido. Confira se eles abrem no computador e se há espaço em disco.";
+pub const NO_VIDEO_DONE: &str = "Nenhum vídeo ficou pronto. Confira se os arquivos abrem no computador e tente de novo.";
+const DEFAULT: &str = "Não deu para baixar. Tente de novo ou use outro link. Motivo: ";
+/// Os dois que passam sozinhos: a fila tenta de novo.
+pub const REFUSED: &str = "O site recusou o download (403). Espere alguns minutos e tente de novo.";
+pub const OFFLINE: &str = "Sem conexão com o site. Confira a internet e tente de novo.";
+
+const ENGLISH: [(&str, &str); 15] = [
+    (BOT, "YouTube asked to confirm you're not a robot. Wait a little and try again, or use another network."),
+    (PRIVATE, "This video is private or needs a login. Use a public link."),
+    (AGE, "This video is age-restricted and only opens with a login. Use another link."),
+    (GONE, "This video was taken down or isn't available in your country. Use another link."),
+    (NO_FORMAT, "This video doesn't have the quality you asked for. Pick another one and download again."),
+    (SPOTIFY, "Spotify link: use the Queue with the playlist or track. The audio is found on YouTube."),
+    (UNSUPPORTED, "Volumen can't download from this address. Check the link or use one from another site."),
+    (NOT_FOUND, "There's nothing at this address (404). Check that the link is complete."),
+    (BAD_LINK, "This link isn't valid. Paste the whole address, like https://example.com/video."),
+    (MIXED, "No format works for all of these files. Pick files of the same type."),
+    (NOT_CONVERTED, "No file was converted. Check that they open on this computer and that there is disk space."),
+    (NO_VIDEO_DONE, "No video was finished. Check that the files open on this computer and try again."),
+    (DEFAULT, "Couldn't download. Try again or use another link. Reason: "),
+    (REFUSED, "The site refused the download (403). Wait a few minutes and try again."),
+    (OFFLINE, "Can't reach the site. Check your internet and try again."),
+];
+
+/// Um erro de `friendly_error` no idioma do app. O que não é dele passa igual.
+pub fn explain(error: &str, pt: bool) -> String {
+    let known = ENGLISH.iter().find(|(a, _)| !pt && error.starts_with(a));
+    known.map_or_else(|| error.to_string(), |(a, b)| error.replacen(a, b, 1))
+}
+
 pub fn friendly_error(stderr: &str) -> String {
     let low = stderr.to_lowercase();
     let known = if low.contains("not a bot") {
         // "Sign in to confirm you're not a bot": o vídeo é público, quem desconfiou foi o YouTube.
-        Some("O YouTube pediu para confirmar que não é um robô. Espere um pouco e tente de novo, ou use outra rede.")
+        Some(BOT)
     } else if low.contains("private video") {
-        Some("Vídeo privado ou que exige login.")
+        Some(PRIVATE)
     } else if low.contains("confirm your age") || low.contains("age-restricted") || low.contains("age restricted") {
-        Some("Conteúdo com restrição de idade (requer login/cookies).")
+        Some(AGE)
     } else if low.contains("sign in to confirm") {
-        Some("Vídeo privado ou que exige login.")
+        Some(PRIVATE)
     } else if low.contains("video unavailable") || low.contains("this video is not available") {
-        Some("Vídeo indisponível.")
+        Some(GONE)
     } else if low.contains("requested format is not available") {
-        Some("Formato/resolução indisponível para este vídeo.")
+        Some(NO_FORMAT)
     } else if (low.contains("unsupported url") || low.contains("do not open an issue") || low.contains("is not a valid url"))
         && (low.contains("spotify") || stderr.contains("spotify.com") || stderr.contains("open.spotify"))
     {
         // Spotify é DRM: o app resolve metadados e busca no YouTube.
-        Some("Link do Spotify: use a Fila com a playlist ou faixa. O áudio é buscado no YouTube.")
+        Some(SPOTIFY)
     } else if low.contains("unsupported url") || low.contains("is not a valid url") {
-        Some("Link não suportado.")
+        Some(UNSUPPORTED)
     } else if is_http_403(stderr) {
-        Some("Acesso negado (403). O yt-dlp foi atualizado automaticamente. Tente o download novamente. Se persistir, aguarde alguns minutos.")
+        Some(REFUSED)
     } else if low.contains("http error 404") {
-        Some("Conteúdo não encontrado (404).")
+        Some(NOT_FOUND)
     } else if low.contains("getaddrinfo")
         || low.contains("failed to resolve")
         || low.contains("unable to download webpage")
         || low.contains("temporary failure in name resolution")
         || low.contains("connection")
     {
-        Some("Falha de conexão. Verifique sua internet.")
+        Some(OFFLINE)
     } else {
         None
     };
@@ -92,7 +135,7 @@ pub fn friendly_error(stderr: &str) -> String {
                 .rev()
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("erro desconhecido");
-            format!("Falha no download: {}", last.trim())
+            format!("{DEFAULT}{}", last.trim())
         }
     }
 }
@@ -291,38 +334,48 @@ mod tests {
     fn friendly_error_maps_known_patterns() {
         assert_eq!(
             friendly_error("ERROR: Private video"),
-            "Vídeo privado ou que exige login."
+            PRIVATE
         );
         assert_eq!(
             friendly_error("ERROR: Sign in to confirm your age"),
-            "Conteúdo com restrição de idade (requer login/cookies)."
+            AGE
         );
         assert_eq!(
             friendly_error("ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies"),
-            "O YouTube pediu para confirmar que não é um robô. Espere um pouco e tente de novo, ou use outra rede."
+            BOT
         );
-        assert_eq!(friendly_error("Video unavailable"), "Vídeo indisponível.");
+        assert_eq!(friendly_error("Video unavailable"), GONE);
         assert_eq!(
             friendly_error("HTTP Error 403: Forbidden"),
-            "Acesso negado (403). O yt-dlp foi atualizado automaticamente. Tente o download novamente. Se persistir, aguarde alguns minutos."
+            REFUSED
         );
         assert_eq!(
             friendly_error("HTTP Error 404: Not Found"),
-            "Conteúdo não encontrado (404)."
+            NOT_FOUND
         );
         assert_eq!(
             friendly_error("getaddrinfo failed"),
-            "Falha de conexão. Verifique sua internet."
+            OFFLINE
         );
+    }
+
+    #[test]
+    fn every_known_error_has_an_english_text() {
+        for (pt, en) in ENGLISH {
+            assert_eq!(explain(pt, true), pt);
+            assert_eq!(explain(pt, false), en);
+        }
+        assert_eq!(explain(&friendly_error("ERROR: boom"), false), "Couldn't download. Try again or use another link. Reason: ERROR: boom");
+        assert_eq!(explain("outra coisa", false), "outra coisa");
     }
 
     #[test]
     fn friendly_error_falls_back_to_last_line() {
         assert_eq!(
             friendly_error("linha 1\nERROR: boom\n\n"),
-            "Falha no download: ERROR: boom"
+            "Não deu para baixar. Tente de novo ou use outro link. Motivo: ERROR: boom"
         );
-        assert_eq!(friendly_error(""), "Falha no download: erro desconhecido");
+        assert_eq!(friendly_error(""), "Não deu para baixar. Tente de novo ou use outro link. Motivo: erro desconhecido");
     }
 
     #[test]

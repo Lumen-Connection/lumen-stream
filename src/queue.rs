@@ -206,6 +206,14 @@ impl Queue {
         }
     }
 
+    /// Volta para a fila um download que falhou ou foi cancelado.
+    pub fn retry(&mut self, id: u64) {
+        let mut jobs = self.jobs.lock().unwrap();
+        if let Some(j) = jobs.iter_mut().find(|j| j.id == id && matches!(j.status, JobStatus::Failed(_) | JobStatus::Cancelled)) {
+            (j.retries, j.progress, j.status) = (0, None, JobStatus::Queued);
+        }
+    }
+
     pub fn clear_finished(&mut self) {
         self.jobs
             .lock()
@@ -425,8 +433,9 @@ fn set_status(jobs: &Jobs, id: u64, status: JobStatus) {
 
 fn is_network_error(msg: &str) -> bool {
     let m = msg.to_lowercase();
+    use crate::download::engine::{OFFLINE, REFUSED};
     crate::download::engine::is_http_403(msg)
-        || m.contains("acesso negado (403)")
+        || [OFFLINE, REFUSED].contains(&msg)
         || m.contains("network")
         || m.contains("timed out")
         || m.contains("timeout")
@@ -704,6 +713,18 @@ mod tests {
     }
 
     #[test]
+    fn only_a_stopped_download_goes_back_to_the_queue() {
+        let mut q = Queue::new();
+        q.add("https://a".into(), "A".into(), MediaType::Video, "mp4".into(), "best".into(), PathBuf::new());
+        let id = q.jobs.lock().unwrap()[0].id;
+        for (status, back) in [(JobStatus::Failed("x".into()), true), (JobStatus::Cancelled, true), (JobStatus::Completed("p".into()), false)] {
+            q.jobs.lock().unwrap()[0].status = status;
+            q.retry(id);
+            assert_eq!(matches!(q.jobs.lock().unwrap()[0].status, JobStatus::Queued), back);
+        }
+    }
+
+    #[test]
     fn network_errors_are_detected_for_auto_retry() {
         for msg in [
             "Connection reset by peer",
@@ -712,7 +733,8 @@ mod tests {
             "HTTP Error 503",
             "unable to download video data",
             "HTTP Error 403: Forbidden",
-            "Acesso negado (403). O yt-dlp foi atualizado automaticamente. Tente o download novamente. Se persistir, aguarde alguns minutos.",
+            crate::download::engine::REFUSED,
+            crate::download::engine::OFFLINE,
         ] {
             assert!(is_network_error(msg), "{msg} deveria ser erro de rede");
         }

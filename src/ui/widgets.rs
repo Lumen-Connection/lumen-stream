@@ -117,7 +117,7 @@ fn pair(a: &str, b: &str) -> (Color32, Color32) {
     (or(a, Color32::from_rgb(0xe8, 0xa4, 0x4a)), or(b, Color32::from_rgb(0xd4, 0x5d, 0x5d)))
 }
 
-const FULL_UV: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
+pub const FULL_UV: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
 
 pub fn paint_texture(painter: &egui::Painter, rect: Rect, rounding: u8, tex: TextureId, tint: Color32) {
     painter.add(
@@ -229,10 +229,10 @@ pub fn cover_card(
     if ui.is_rect_visible(rect) {
         let hot = resp.hovered() || resp.contains_pointer() || resp.has_focus();
         if hot {
-            ui.painter().rect_filled(rect, CornerRadius::same(14), theme::bg_card_hover());
+            ui.painter().rect_filled(rect, CornerRadius::same(theme::radius::LG), theme::bg_card_hover());
         }
         let art = Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(width - 16.0));
-        paint_cover(ui, covers, art, 11, cover);
+        paint_cover(ui, covers, art, theme::radius::SM, cover);
         let x = art.min.x + 2.0;
         let line = |s: &str, font, color, y: f32| {
             let g = theme::elided(ui.painter(), s, font, color, art.width() - 4.0);

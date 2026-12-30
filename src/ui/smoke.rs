@@ -1478,6 +1478,23 @@ fn icons_sit_in_the_middle_and_share_a_line() {
         let next = h.find_exact(ic::SKIP_FORWARD);
         let cover = 40.0 + (h.size.x - 80.0 - 48.0) * 0.54 / 2.0;
         near((back.x + next.x) / 2.0, cover, "botões no meio da capa");
+
+        // Arrastando a barra, o tempo aparece acima dela; ao soltar, some.
+        let clocks = |all: &[(String, Rect)]| -> Vec<Rect> {
+            all.iter().filter(|(t, _)| t.split_once(':').is_some_and(|(m, s)| m.parse::<u32>().is_ok() && s.len() == 2)).map(|x| x.1).collect()
+        };
+        let all = h.frame(vec![]);
+        let row: Vec<Rect> = clocks(&all).into_iter().filter(|r| r.center().x < h.size.x * 0.6).collect();
+        let (start, end) = (row[0], *row.last().unwrap());
+        let at = egui::pos2((start.max.x + end.min.x) / 2.0, start.center().y);
+        let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.frame(vec![Event::PointerMoved(at)]);
+        h.frame(vec![press(true)]);
+        let held = h.frame(vec![Event::PointerMoved(at + vec2(6.0, 0.0))]);
+        let above = |all: &[(String, Rect)]| clocks(all).iter().any(|r| r.max.y < at.y - 8.0 && (r.center().x - at.x).abs() < 30.0);
+        assert!(above(&held), "o tempo sob o dedo");
+        h.frame(vec![press(false)]);
+        assert!(!above(&h.frame(vec![])), "some ao soltar");
     }
     // O triângulo de tocar é deslocado de propósito na grade; o de pausar, não.
     let mid = egui::pos2(100.0, 100.0);
@@ -1493,4 +1510,56 @@ fn icons_sit_in_the_middle_and_share_a_line() {
     near(pause.y, mid.y, "pausar, na altura");
     h.app.music.lib.remove_track(id);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_album_page_keeps_its_name_in_sight_and_confirms_on_the_button() {
+    use egui_phosphor::regular as ic;
+    let mut h = Harness::new();
+    // Lista comprida o bastante para o cabeçalho sair da tela.
+    let mut extra = Vec::new();
+    for i in 0..60 {
+        let new = NewTrack { title: format!("Outra {i}"), album: "AA Disco".into(), path: format!("/nada/outra-{i}.mp3"), duration_ms: 1000, ..Default::default() };
+        extra.push(h.app.music.lib.add_track(&new).unwrap().0);
+    }
+    let album = "AA Disco";
+    h.size = vec2(1280.0, 800.0);
+    h.app.go(Tab::Songs);
+    h.app.lib.view = crate::ui::library_tab::View::Albums;
+    h.frame(vec![]);
+    let card = h.find_exact(album);
+    h.click(card, PointerButton::Primary);
+    assert!(h.app.lib.group.is_some(), "abre o álbum");
+    // O nome fica acima da lista.
+    let all = h.frame(vec![]);
+    let name = all.iter().find(|(t, _)| t == album).expect("nome do álbum").1.center();
+    let first = h.find("Outra ");
+    assert!(name.y < first.y);
+
+    let before = h.app.toasts.len();
+    let queue = h.frame(vec![]).iter().filter(|(t, r)| t == ic::QUEUE && r.min.y < first.y).map(|x| x.1.center()).next().unwrap();
+    let after = h.click(queue, PointerButton::Primary);
+    assert!(after.iter().any(|(t, r)| t == ic::CHECK && r.contains(queue)), "o botão confirma");
+    assert_eq!(h.app.toasts.len(), before, "sem aviso solto");
+
+    for size in [vec2(1280.0, 480.0), vec2(700.0, 450.0)] {
+        h.size = size;
+        h.overflows();
+        h.frame(vec![Event::PointerMoved(egui::pos2(size.x / 2.0, 300.0))]);
+        h.frame(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -3000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        }]);
+        for _ in 0..30 {
+            h.frame(vec![]);
+        }
+        let held = h.find_exact(album);
+        assert!(held.y < 120.0, "o nome fica preso no alto: {held:?}");
+        h.overflows();
+    }
+    // Os testes dividem a biblioteca.
+    extra.into_iter().for_each(|id| h.app.music.lib.remove_track(id));
 }

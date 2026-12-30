@@ -314,7 +314,7 @@ static PT: Strings = Strings {
     st_running: "Baixando",
     st_paused: "Pausado",
     st_completed: "Concluído",
-    st_failed: "Falhou",
+    st_failed: "Não baixou",
     st_cancelled: "Cancelado",
 
     settings_title: "Configurações",
@@ -510,7 +510,7 @@ static EN: Strings = Strings {
     st_running: "Downloading",
     st_paused: "Paused",
     st_completed: "Completed",
-    st_failed: "Failed",
+    st_failed: "Not downloaded",
     st_cancelled: "Cancelled",
 
     settings_title: "Settings",

@@ -148,7 +148,7 @@ fn pinned(app: &mut App, ui: &mut Ui) {
             let first = app.music.playlist_ids(pl.id).first().and_then(|t| app.music.track(*t));
             let cover = CoverRef::playlist(pl, first);
             let art = Rect::from_center_size(pos2(rect.min.x + 21.0, rect.center().y), Vec2::splat(24.0));
-            widgets::paint_cover(ui, &mut app.music.covers, art, 6, &cover);
+            widgets::paint_cover(ui, &mut app.music.covers, art, theme::radius::SM, &cover);
             let color = if on { theme::accent_text() } else if hot { theme::text() } else { theme::text_muted() };
             let g = theme::elided(ui.painter(), &pl.name, FontId::proportional(13.0), color, rect.width() - 50.0);
             ui.painter().galley(pos2(rect.min.x + 41.0, rect.center().y - g.size().y / 2.0), g, color);

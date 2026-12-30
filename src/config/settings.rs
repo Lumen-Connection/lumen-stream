@@ -121,9 +121,12 @@ pub struct Config {
     /// Cor de destaque escolhida (`#rrggbb`); vazio = a do tema.
     #[serde(default)]
     pub accent: String,
-    /// O destaque acompanha a capa da música tocando.
+    /// O app inteiro nas cores da música tocando, em qualquer tela.
     #[serde(default)]
     pub accent_from_cover: bool,
+    /// Páginas de playlist, álbum e artista, e a tela cheia, nas cores da capa.
+    #[serde(default = "default_true")]
+    pub cover_pages: bool,
     /// Capa borrada da música por trás do app.
     #[serde(default = "default_true")]
     pub art_background: bool,
@@ -403,6 +406,7 @@ impl Default for Config {
             palette_light: default_palette_light(),
             accent: String::new(),
             accent_from_cover: false,
+            cover_pages: true,
             art_background: true,
             vinyl: false,
             custom_themes: Vec::new(),
@@ -461,14 +465,17 @@ impl Config {
         if self.theme_seed(id).is_some() { id } else { fallback }
     }
 
-    /// Cores finais, já com o destaque escolhido ou o da capa tocando.
+    /// Cores finais: as do tema com o destaque escolhido, ou as da capa `cover`. Num
+    /// tema com cenário a capa só muda o destaque; em alto contraste, nada.
     pub fn colors(&self, system_dark: bool, cover: Option<egui::Color32>) -> Colors {
         let seed = self
             .theme_seed(self.active_palette(system_dark))
             .expect("tema padrão embutido");
-        let accent = cover
-            .filter(|_| self.accent_from_cover)
-            .or_else(|| palettes::from_hex(&self.accent));
+        let scenery = crate::ui::skins::Skin::of(self.active_palette(system_dark)).is_some();
+        if let (Some(c), false, false) = (cover, scenery, self.high_contrast) {
+            return Colors::from_seed(&seed.bathed(c), None, false);
+        }
+        let accent = cover.filter(|_| !self.high_contrast).or_else(|| palettes::from_hex(&self.accent));
         Colors::from_seed(&seed, accent, self.high_contrast)
     }
 

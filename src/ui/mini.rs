@@ -107,7 +107,7 @@ pub fn content(app: &mut App, ui: &mut Ui) -> bool {
     track_context_menu(app, &ground, &t);
 
     let art = Rect::from_min_size(full.min + vec2(10.0, 10.0), Vec2::splat(full.height() - 24.0));
-    widgets::paint_cover(ui, &mut app.music.covers, art, 9, &CoverRef::track(&t));
+    widgets::paint_cover(ui, &mut app.music.covers, art, theme::radius::SM, &CoverRef::track(&t));
 
     let x = art.max.x + 14.0;
     let right = full.max.x - 10.0;

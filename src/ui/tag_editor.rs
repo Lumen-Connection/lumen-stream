@@ -175,11 +175,11 @@ fn cover(app: &mut App, ui: &mut Ui, ed: &mut TagEditState, p: bool, act: &mut O
             let mut c = app.music.by_path(&ed.path).map(CoverRef::track).unwrap_or_else(CoverRef::liked);
             c.icon = ic::MUSIC_NOTES;
             c.art = has.then_some(current);
-            widgets::paint_cover(ui, &mut app.music.covers, rect, 14, &c);
+            widgets::paint_cover(ui, &mut app.music.covers, rect, theme::radius::LG, &c);
         }
     }
     if resp.hovered() || resp.has_focus() {
-        ui.painter().rect_filled(rect, egui::CornerRadius::same(14), egui::Color32::from_black_alpha(130));
+        ui.painter().rect_filled(rect, egui::CornerRadius::same(theme::radius::LG), egui::Color32::from_black_alpha(130));
         theme::paint_icon(
             ui.painter(),
             rect.center(),

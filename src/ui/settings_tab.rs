@@ -157,7 +157,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             }
             *changed = true;
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.label(if pt { "Escala da interface" } else { "UI scale" });
             let mut scale_pct = (app.config.ui_scale * 100.0).round();
@@ -176,7 +176,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 *changed = true;
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let mut hc = app.config.high_contrast;
         if theme::check(ui, &mut hc, if pt { "Alto contraste" } else { "High contrast" })
             .changed()
@@ -185,7 +185,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             app.restyle = true;
             *changed = true;
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let mut compact = app.config.compact_ui;
         if theme::check(ui, &mut compact, if pt { "Interface compacta" } else { "Compact interface" })
             .changed()
@@ -194,7 +194,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             app.restyle = true;
             *changed = true;
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         if theme::check(ui, 
                 &mut app.config.confirm_delete,
                 if pt {
@@ -207,7 +207,7 @@ fn card_accessibility(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         {
             *changed = true;
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let mut tr = app.config.transcribe_translate;
         if theme::check(ui, 
                 &mut tr,
@@ -236,7 +236,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 .size(12.0)
                 .family(theme::bold()),
         );
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         ui.label(s.settings_folder);
         ui.horizontal(|ui| {
@@ -258,18 +258,18 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 }
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         *changed |= format_row(ui, s.settings_music_format, &[("mp3", "mp3"), ("m4a", "m4a"), ("opus", "opus"), ("flac", "flac")], &mut app.config.music_format);
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let video_formats: Vec<(&str, &str)> = crate::download::engine::video_profiles()
             .iter()
             .map(|profile| (profile.extension, profile.label))
             .collect();
         *changed |= format_row(ui, s.settings_video_format, &video_formats, &mut app.config.video_format);
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         *changed |= format_row(ui, s.settings_quality, &["best", "high", "medium"].map(|q| (q, crate::ui::i18n::quality(pt, q))), &mut app.config.quality);
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         ui.label(s.settings_max_history);
         let mut max = app.config.max_history as u32;
@@ -280,7 +280,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             app.config.max_history = max as usize;
             *changed = true;
         }
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         ui.label(if pt { "Nome do arquivo (template)" } else { "Filename template" });
         if ui
@@ -311,7 +311,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
         {
             *changed = true;
         }
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         if theme::check(ui, &mut app.config.subtitles, s.settings_subtitles).changed() {
             *changed = true;
@@ -331,7 +331,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 }
             });
         }
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         ui.label(s.settings_rate_limit);
         if ui
@@ -353,7 +353,7 @@ fn card_defaults(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             app.config.concurrent_fragments = frags;
             *changed = true;
         }
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         if theme::check(ui, &mut app.config.notify_on_complete, s.settings_notify)
             .changed()
@@ -382,7 +382,7 @@ fn card_organize(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 }
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(8.0);
         if theme::check(ui, &mut app.config.copy_to_cloud, s.settings_cloud_copy)
             .changed()
         {
@@ -527,7 +527,7 @@ fn card_window(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
     theme::card_frame().show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         theme::section_label(ui, crate::ui::widgets::tr(p, "Ao fechar a janela", "When the window closes"));
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let label = crate::ui::widgets::tr(p, "Continuar tocando na bandeja", "Keep playing in the tray");
         *changed |= theme::check(ui, &mut app.config.close_to_tray, label).changed();
         let hint = crate::ui::widgets::tr(
@@ -559,7 +559,7 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 .size(12.0)
                 .family(theme::bold()),
         );
-        ui.add_space(10.0);
+        ui.add_space(8.0);
 
         let status = app.update_status.lock().unwrap().clone();
         let running = status == UpdateStatus::Running;
@@ -569,7 +569,7 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             if ui.add_enabled(!running, btn).clicked() {
                 start_update(app);
             }
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             // Os textos abaixo quebram linha: dentro de `horizontal` o padrão é
             // não quebrar, e aí eles empurrariam a largura do cartão de novo.
             match status {
@@ -603,7 +603,7 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
                 }
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             let data_dir = crate::config::settings::Config::config_path()
                 .parent()
@@ -617,16 +617,16 @@ fn card_maintenance(ui: &mut egui::Ui, app: &mut App, changed: &mut bool) {
             }
         });
 
-        ui.add_space(10.0);
+        ui.add_space(8.0);
         ui.separator();
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.label(
             egui::RichText::new(if pt { "Arquivos" } else { "Files" })
                 .color(theme::text_muted())
                 .size(12.0)
                 .family(theme::bold()),
         );
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(theme::ghost_button(s.btn_clear_temp))

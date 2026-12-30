@@ -71,14 +71,14 @@ pub fn render(
             }
         });
     });
-    ui.add_space(6.0);
+    ui.add_space(8.0);
 
     if !app.selected.is_empty() {
         let mut bulk_delete = false;
         let mut bulk_zip = false;
         egui::Frame::NONE
             .fill(theme::accent_soft())
-            .corner_radius(egui::CornerRadius::same(8))
+            .corner_radius(egui::CornerRadius::same(theme::radius::SM))
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -107,7 +107,7 @@ pub fn render(
                     }
                 });
             });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         if bulk_zip {
             let files: Vec<std::path::PathBuf> = history
                 .iter()
@@ -274,7 +274,7 @@ pub fn render(
                                                     egui::pos2(box_.center().x, box_.max.y - side / 2.0),
                                                     egui::Vec2::splat(side),
                                                 );
-                                                paint_cover(ui, &mut app.music.covers, at, 4, &CoverRef::track(&track));
+                                                paint_cover(ui, &mut app.music.covers, at, theme::radius::SM, &CoverRef::track(&track));
                                             } else {
                                                 let up = entry.format.to_uppercase();
                                                 placeholder(ui, Some(&up));
@@ -481,7 +481,7 @@ pub fn render(
                                                         theme::bg_card_hover(),
                                                     );
                                                 }
-                                                ui.add_space(6.0);
+                                                ui.add_space(8.0);
                                             }
                                             ui.add(
                                                 egui::Label::new(
@@ -594,7 +594,7 @@ pub fn render(
             if ui.add(theme::ghost_button(s.trash_empty_btn)).clicked() {
                 app.db.empty_trash(media_type);
             }
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             for (idx, entry) in trash.iter().enumerate() {
                 let stripe = if idx % 2 == 1 {
                     theme::bg_card_hover()

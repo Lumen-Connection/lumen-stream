@@ -7,6 +7,7 @@ pub mod rules_ui;
 pub mod cloud_tab;
 pub mod command;
 pub mod converter_tab;
+pub mod cover_page;
 pub mod dashboard;
 pub mod folders_tab;
 pub mod gallery_tab;

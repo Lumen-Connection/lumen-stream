@@ -21,10 +21,10 @@ pub fn render(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
 
     shelves(app, ui, pt);
 
-    ui.add_space(22.0);
+    ui.add_space(24.0);
     shortcuts(app, ui, &s, pt);
 
-    ui.add_space(22.0);
+    ui.add_space(24.0);
     ui.label(theme::title(s.home_recents, 20.0));
     ui.add_space(4.0);
     let mut recents: Vec<HistoryEntry> = Vec::new();
@@ -53,7 +53,7 @@ fn hero(app: &mut App, ctx: &egui::Context, ui: &mut Ui, pt: bool) {
     if !ui.is_rect_visible(rect) {
         return;
     }
-    const ROUND: u8 = 18;
+    const ROUND: u8 = theme::radius::LG;
     // Sem nada tocando, a música mais recente da biblioteca faz as vezes de capa.
     let playing = app.music.current().is_some();
     let track = app.music.current().or_else(|| app.music.tracks.first()).cloned();
@@ -239,7 +239,7 @@ fn shelves(app: &mut App, ui: &mut Ui, pt: bool) {
 }
 
 fn shelf_title(ui: &mut Ui, s: &str) {
-    ui.add_space(22.0);
+    ui.add_space(24.0);
     ui.label(theme::title(s, 20.0));
     ui.add_space(2.0);
 }
@@ -457,7 +457,7 @@ fn shortcut(ui: &mut egui::Ui, label: &str) -> bool {
             egui::RichText::new(label).color(theme::text()).size(14.0),
         )
         .fill(theme::bg_card())
-        .corner_radius(egui::CornerRadius::same(10))
+        .corner_radius(egui::CornerRadius::same(theme::radius::MD))
         .min_size(egui::vec2(175.0, 52.0)),
     )
     .clicked()

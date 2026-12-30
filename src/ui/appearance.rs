@@ -105,7 +105,7 @@ fn gallery(app: &mut App, ui: &mut Ui) {
 
     ui.horizontal_wrapped(|ui| {
         crate::ui::widgets::row_label(ui, RichText::new(tr(p, "Tema", "Theme")).font(theme::bold_id(12.0)).color(theme::text_muted()));
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         for (k, label) in [
             (Kind::All, tr(p, "Todos", "All")),
             (Kind::Dark, tr(p, "Escuros", "Dark")),
@@ -276,11 +276,14 @@ fn accent_row(app: &mut App, ui: &mut Ui) {
             commit(app);
         }
     });
-    ui.add_space(6.0);
-    let label = tr(p, "O destaque acompanha a capa da música tocando", "Accent follows the cover of the song playing");
+    ui.add_space(8.0);
+    let label = tr(p, "O app inteiro nas cores da música tocando", "The whole app in the colours of the song playing");
     if theme::check(ui, &mut app.config.accent_from_cover, label).changed() {
-        app.cover_accent = None;
         commit(app);
+    }
+    let label = tr(p, "Playlists, álbuns e artistas nas cores da capa", "Playlists, albums and artists in their cover's colours");
+    if theme::check(ui, &mut app.config.cover_pages, label).changed() {
+        app.config.save();
     }
     let label = tr(p, "Capa borrada no fundo do app enquanto toca", "Blurred cover behind the app while playing");
     if theme::check(ui, &mut app.config.art_background, label).changed() {
@@ -409,7 +412,7 @@ pub fn render_editor(app: &mut App, ctx: &egui::Context) {
                 let warn = tr(p, "Texto e fundo estão próximos demais: vai ser difícil de ler.", "Text and background are too close: this will be hard to read.");
                 ui.add(egui::Label::new(RichText::new(format!("{}  {warn}", ic::WARNING)).color(theme::danger())).wrap());
             }
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 done = ui.add(theme::accent_button(tr(p, "Pronto", "Done"))).clicked();
                 do_copy = ui.add(theme::ghost_button(tr(p, "Copiar tema", "Copy theme"))).clicked();

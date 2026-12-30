@@ -28,7 +28,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
             changed = true;
         }
 
-        ui.add_space(10.0);
+        ui.add_space(8.0);
         ui.label(
             egui::RichText::new(if pt { "Pasta da nuvem" } else { "Cloud folder" })
                 .color(theme::text_muted())
@@ -87,7 +87,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                         .size(12.0),
                 );
             });
-            ui.add_space(3.0);
+            ui.add_space(4.0);
         };
 
         if pt {
