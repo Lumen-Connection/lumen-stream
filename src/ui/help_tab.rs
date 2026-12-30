@@ -130,7 +130,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 .size(12.0)
                 .family(theme::bold()),
         );
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         for (q, a) in faq {
             egui::CollapsingHeader::new(egui::RichText::new(*q).color(theme::text()))
                 .id_salt(*q)
@@ -150,7 +150,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 .size(12.0)
                 .family(theme::bold()),
         );
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let shortcuts: &[(&str, &str)] = &[
             ("Ctrl + 1..7", if pt { "Ir para uma aba" } else { "Go to a tab" }),
             ("Ctrl + Tab", if pt { "Próxima aba / anterior (+Shift)" } else { "Next tab / previous (+Shift)" }),
@@ -199,7 +199,7 @@ pub fn render(app: &mut App, _ctx: &egui::Context, ui: &mut egui::Ui) {
                 }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         if deps.is_empty() {
             ui.label(
                 egui::RichText::new(if pt { "Verificando..." } else { "Checking..." })

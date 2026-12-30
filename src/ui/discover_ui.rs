@@ -262,7 +262,7 @@ pub fn time_machine(app: &mut App, ui: &mut Ui, name: impl Fn(Period) -> String)
     ui.add_space(24.0);
     ui.label(theme::title(tr(p, "Máquina do tempo", "Time machine"), 18.0));
     ui.label(RichText::new(tr(p, "Volte a um mês e ouça o que tocava nele.", "Go back to a month and hear what you played then.")).color(theme::text_muted()));
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     let mut left: &[Month] = &past.months[..past.months.len().min(24)];
     while !left.is_empty() {
         widgets::card_row(ui, 150.0, |ui, cols, w| {
@@ -289,14 +289,14 @@ pub fn this_time_banner(app: &mut App, ui: &mut Ui) {
     let past = past(app);
     let Some((year, ids)) = &past.this_time else { return };
     let title = if p { format!("Nesta época, em {year}") } else { format!("Around this time in {year}") };
-    ui.add_space(14.0);
+    ui.add_space(16.0);
     theme::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             for id in ids.iter().take(3) {
                 let (rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
                 if let Some(cover) = app.music.track(*id).map(CoverRef::track) {
-                    widgets::paint_cover(ui, &mut app.music.covers, rect, 7, &cover);
+                    widgets::paint_cover(ui, &mut app.music.covers, rect, theme::radius::SM, &cover);
                 }
             }
             ui.vertical(|ui| {

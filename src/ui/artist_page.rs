@@ -9,6 +9,7 @@ use egui_phosphor::regular as ic;
 use crate::app::{App, Undo};
 use crate::music::artists::key;
 use crate::music::library::Track;
+use crate::ui::cover_page;
 use crate::ui::i18n::Lang;
 use crate::ui::library_tab::{self, dialog, menu_item};
 use crate::ui::theme;
@@ -46,10 +47,6 @@ fn pt(app: &App) -> bool {
 
 pub fn render(app: &mut App, ui: &mut Ui, name: &str) {
     let p = pt(app);
-    if library_tab::back(ui, tr(p, "Artistas", "Artists")) {
-        app.lib.group = None;
-        return;
-    }
     if name.is_empty() {
         return render_unknown(app, ui, p);
     }
@@ -66,11 +63,13 @@ pub fn render(app: &mut App, ui: &mut Ui, name: &str) {
         let time = if h > 0 { format!("{h} h {m:02} min") } else { format!("{m} min") };
         if p { format!("você ouviu {time}") } else { format!("you listened to {time}") }
     });
-    let more = library_tab::hero(app, ui, &cover, &artist.name, &all, extra);
-    if let Some(r) = more {
-        egui::Popup::menu(&r).show(|ui| menu(app, ui, &artist.name));
+    if cover_page::open(app, ui, Some(tr(p, "Artistas", "Artists")), &cover) {
+        app.lib.group = None;
+        return;
     }
-    ui.add_space(14.0);
+    let more = cover_page::hero(app, ui, &cover, &artist.name, &all, extra);
+    egui::Popup::menu(&more).show(|ui| menu(app, ui, &artist.name));
+    ui.add_space(16.0);
     library_tab::search_box(app, ui, 260.0);
     let filtering = !app.lib.search.trim().is_empty();
 
@@ -123,7 +122,7 @@ pub fn render(app: &mut App, ui: &mut Ui, name: &str) {
 }
 
 fn section(ui: &mut Ui, s: &str) {
-    ui.add_space(18.0);
+    ui.add_space(16.0);
     ui.label(theme::title(s, 18.0));
     ui.add_space(4.0);
 }
@@ -135,8 +134,13 @@ fn render_unknown(app: &mut App, ui: &mut Ui, p: bool) {
         return;
     }
     let name = tr(p, "Desconhecido", "Unknown");
-    library_tab::hero(app, ui, &widgets::CoverRef::artist(None, None), name, &ids, None);
-    ui.add_space(14.0);
+    let cover = widgets::CoverRef::artist(None, None);
+    if cover_page::open(app, ui, Some(tr(p, "Artistas", "Artists")), &cover) {
+        app.lib.group = None;
+        return;
+    }
+    cover_page::hero(app, ui, &cover, name, &ids, None);
+    ui.add_space(16.0);
     library_tab::track_list(app, ui, &ids, name, None);
 }
 
@@ -174,7 +178,7 @@ pub fn menu(app: &mut App, ui: &mut Ui, name: &str) {
     ui.set_min_width(230.0);
     if menu_item(ui, ic::QUEUE, tr(p, "Adicionar à fila", "Add to queue")) {
         let ids = app.music.artists.get(name).map(|a| a.all()).unwrap_or_default();
-        app.music.enqueue(&ids, false);
+        app.enqueue(&ids, false);
     }
     ui.separator();
     if menu_item(ui, ic::IMAGE, tr(p, "Escolher foto…", "Choose photo…")) {

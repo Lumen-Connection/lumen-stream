@@ -126,7 +126,7 @@ pub fn sync_card(app: &mut App, ctx: &egui::Context, ui: &mut Ui) {
             ui.add(egui::Label::new(RichText::new(text).color(theme::danger())).wrap());
         }
         if let Some(server) = &app.sync {
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             match server.pin() {
                 Some(pin) => {
                     ui.label(tr(p, "No celular, escolha este computador e digite:", "On your phone, pick this computer and type:"));
@@ -169,7 +169,7 @@ fn devices(app: &mut App, ui: &mut Ui, p: bool) {
     if app.devices.is_empty() {
         return;
     }
-    ui.add_space(10.0);
+    ui.add_space(8.0);
     theme::section_label(ui, tr(p, "Aparelhos pareados", "Paired devices"));
     let mut revoke = None;
     for d in &app.devices {

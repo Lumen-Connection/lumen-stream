@@ -61,7 +61,8 @@ struct Jobs {
 pub struct Covers {
     small: HashMap<Art, Slot>,
     inflight: HashSet<(Art, bool)>,
-    big: Option<(Art, Option<BigCover>)>,
+    /// As últimas, da mais antiga para a mais nova: a da página e a da música tocando.
+    big: Vec<(Art, Option<BigCover>)>,
     gradients: HashMap<(Color32, Color32), TextureHandle>,
     jobs: Arc<(Mutex<Jobs>, Condvar)>,
     done: Arc<Mutex<Vec<Decoded>>>,
@@ -85,7 +86,7 @@ impl Covers {
         Covers {
             small: HashMap::new(),
             inflight: HashSet::new(),
-            big: None,
+            big: Vec::new(),
             gradients: HashMap::new(),
             jobs,
             done,
@@ -102,12 +103,10 @@ impl Covers {
             let load = |img: ColorImage, name: &str| ctx.load_texture(name, img, TextureOptions::LINEAR);
             if d.large {
                 // A música pode ter mudado enquanto esta capa era lida.
-                if let Some((art, slot)) = &mut self.big {
-                    if *art == d.art {
-                        *slot = d.image.and_then(|(img, _, blur)| {
-                            Some(BigCover { art: load(img, "capa"), blur: load(blur?, "fundo") })
-                        });
-                    }
+                if let Some((_, slot)) = self.big.iter_mut().find(|(art, _)| *art == d.art) {
+                    *slot = d.image.and_then(|(img, _, blur)| {
+                        Some(BigCover { art: load(img, "capa"), blur: load(blur?, "fundo") })
+                    });
                 }
             } else {
                 let cover = d.image.map(|(img, accent, _)| Cover { tex: load(img, "capa"), accent });
@@ -134,14 +133,27 @@ impl Covers {
         None
     }
 
-    /// Capa grande da música tocando. Guarda uma só.
+    /// Cor viva da capa. `None`: ainda carregando. `Some(None)`: não há, ou a capa é
+    /// em preto e branco.
+    pub fn tone(&mut self, art: &Art) -> Option<Option<Color32>> {
+        let cover = self.get(art);
+        self.small.contains_key(art).then(|| cover.and_then(|c| c.accent))
+    }
+
+    /// Já se sabe que essa música não tem capa. Pede a leitura, se ainda não houve.
+    pub fn absent(&mut self, art: &Art) -> bool {
+        self.get(art).is_none() && self.small.contains_key(art)
+    }
+
+    /// Capa grande. Guarda as duas últimas, que é o que uma tela mostra de uma vez.
     pub fn big(&mut self, art: &Art) -> Option<BigCover> {
-        if let Some((have, cover)) = &self.big {
-            if have == art {
-                return cover.clone();
-            }
+        if let Some((_, cover)) = self.big.iter().find(|(have, _)| have == art) {
+            return cover.clone();
         }
-        self.big = Some((art.clone(), None));
+        if self.big.len() >= 2 {
+            self.big.remove(0);
+        }
+        self.big.push((art.clone(), None));
         self.request(art, true);
         None
     }
@@ -162,9 +174,7 @@ impl Covers {
     /// Esquece uma capa (a tag ou a imagem mudou).
     pub fn forget(&mut self, art: &Art) {
         self.small.remove(art);
-        if self.big.as_ref().is_some_and(|(a, _)| a == art) {
-            self.big = None;
-        }
+        self.big.retain(|(a, _)| a != art);
     }
 
     fn request(&mut self, art: &Art, large: bool) {

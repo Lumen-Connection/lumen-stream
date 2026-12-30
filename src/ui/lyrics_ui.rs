@@ -69,7 +69,7 @@ fn translation(app: &mut App, ctx: &egui::Context) {
         egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
             ui.add(egui::TextEdit::multiline(&mut text).desired_rows(8).desired_width(f32::INFINITY).margin(vec2(12.0, 10.0)));
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let mut out = None;
         ui.horizontal(|ui| {
             if ui.add(theme::accent_button(tr(p, "Salvar", "Save"))).clicked() {
@@ -128,7 +128,7 @@ fn card(app: &mut App, ctx: &egui::Context) {
             let (rect, _) = ui.allocate_exact_size(vec2(side, height), egui::Sense::hover());
             paint(app, ui, rect, &c);
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         let mut out = None;
         ui.horizontal(|ui| {
             if ui.add(theme::accent_button(&format!("{}  {}", ic::DOWNLOAD_SIMPLE, tr(p, "Salvar imagem", "Save image")))).clicked() {

@@ -32,7 +32,7 @@ pub use models::{
 };
 pub use office::engine_status;
 pub use text_utils::{apply_template, sanitize_filename, smart_clean_name};
-pub use ytdlp_util::{friendly_error, is_http_403, is_valid_url, looks_like_url};
+pub use ytdlp_util::{BAD_LINK, MIXED, NO_VIDEO_DONE, NOT_CONVERTED, OFFLINE, REFUSED, explain, friendly_error, is_http_403, is_valid_url, looks_like_url};
 
 use self::whisper::find_whisper_exe;
 

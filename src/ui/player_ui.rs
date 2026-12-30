@@ -9,10 +9,10 @@ use crate::app::{App, Tab};
 use crate::music::clip::ClipVideo;
 use crate::music::playqueue::Repeat;
 use crate::music::scan::LyricLine;
-use crate::ui::clip_finder;
+use crate::ui::{clip_finder, cover_page, palettes};
 use crate::ui::i18n::Lang;
 use crate::ui::library_tab::{menu_item, open_artist_of, track_context_menu};
-use crate::ui::theme;
+use crate::ui::theme::{self, radius};
 use crate::ui::widgets::{self, CoverRef, tr};
 
 pub const BAR_H: f32 = 82.0;
@@ -119,9 +119,14 @@ fn seek_bar(app: &mut App, ui: &mut Ui, width: f32) {
         ui.spacing_mut().item_spacing.x = 8.0;
         time(ui, (shown as f64 * dur as f64) as u64, Align2::RIGHT_CENTER);
         let label = tr(p, "Posição da música", "Song position");
-        let (picked, released, _) = widgets::thin_bar(ui, (width - 104.0).max(40.0), shown, label, skin);
-        if picked.is_some() {
+        let (picked, released, bar) = widgets::thin_bar(ui, (width - 104.0).max(40.0), shown, label, skin);
+        if let Some(f) = picked {
             app.player_ui.seeking = picked;
+            let inset = if skin.is_some() && bar.width() >= 120.0 { crate::ui::skins::INSET } else { 0.0 };
+            let x = bar.min.x + inset + (bar.width() - inset * 2.0) * f;
+            // O viajante do tema é mais alto que a linha.
+            let y = bar.min.y - if skin.is_some() { 10.0 } else { 0.0 };
+            cover_page::time_bubble(ui, pos2(x, y), widgets::clock((f as f64 * dur as f64) as u64));
         }
         if released {
             if let Some(f) = app.player_ui.seeking.take() {
@@ -251,9 +256,9 @@ pub fn render_bar(app: &mut App, root: &mut Ui) {
                     let Some(t) = app.music.current().cloned() else { return };
                     let cover = CoverRef::track(&t);
                     let (r, resp) = ui.allocate_exact_size(Vec2::splat(54.0), Sense::click());
-                    widgets::paint_cover(ui, &mut app.music.covers, r, 9, &cover);
+                    widgets::paint_cover(ui, &mut app.music.covers, r, radius::SM, &cover);
                     if resp.hovered() {
-                        ui.painter().rect_filled(r, CornerRadius::same(9), Color32::from_black_alpha(120));
+                        ui.painter().rect_filled(r, CornerRadius::same(radius::SM), Color32::from_black_alpha(120));
                         theme::paint_icon(ui.painter(), r.center(), ic::ARROWS_OUT_SIMPLE, FontId::proportional(20.0), Color32::WHITE);
                     }
                     track_context_menu(app, &resp, &t);
@@ -282,7 +287,9 @@ pub fn render_bar(app: &mut App, root: &mut Ui) {
                         crate::ui::mini::toggle(app);
                     }
                     let open = app.config.queue_panel;
-                    if theme::icon_button(ui, ic::QUEUE, 18.0, open, tr(p, "A seguir e letra", "Up next and lyrics")).clicked() {
+                    // Quem põe na fila por um menu vê aqui que entrou.
+                    let icon = if app.just_queued(ui.ctx(), None) { ic::CHECK } else { ic::QUEUE };
+                    if theme::icon_button(ui, icon, 18.0, open || icon == ic::CHECK, tr(p, "A seguir e letra", "Up next and lyrics")).clicked() {
                         app.config.queue_panel = !open;
                         app.config.save();
                     }
@@ -492,9 +499,9 @@ fn queue_row(app: &mut App, ui: &mut Ui, id: i64, number: &str, kind: Row) -> (e
     }
     let hot = resp.hovered() || resp.contains_pointer() || resp.has_focus();
     if kind == Row::Current {
-        ui.painter().rect_filled(rect, CornerRadius::same(10), theme::accent_soft());
+        ui.painter().rect_filled(rect, CornerRadius::same(radius::SM), theme::accent_soft());
     } else if hot {
-        ui.painter().rect_filled(rect, CornerRadius::same(10), theme::bg_card_hover());
+        ui.painter().rect_filled(rect, CornerRadius::same(radius::SM), theme::bg_card_hover());
     }
     let cy = rect.center().y;
     let num = pos2(rect.min.x + 16.0, cy);
@@ -504,7 +511,7 @@ fn queue_row(app: &mut App, ui: &mut Ui, id: i64, number: &str, kind: Row) -> (e
         ui.painter().text(num, Align2::CENTER_CENTER, number, FontId::proportional(12.0), theme::text_muted());
     }
     let art = Rect::from_center_size(pos2(rect.min.x + 52.0, cy), Vec2::splat(38.0));
-    widgets::paint_cover(ui, &mut app.music.covers, art, 7, &CoverRef::track(&t));
+    widgets::paint_cover(ui, &mut app.music.covers, art, radius::SM, &CoverRef::track(&t));
     let x = art.max.x + 10.0;
     let w = rect.max.x - x - if kind == Row::User { 34.0 } else { 8.0 };
     let fg = if kind == Row::Current { theme::accent_text() } else { theme::text() };
@@ -575,11 +582,12 @@ fn lyrics_view(app: &mut App, ui: &mut Ui, size: f32) {
                 ui.add_space(size * 0.8);
                 continue;
             }
-            let (color, font) = match now {
-                Some(n) if n == i => (theme::text(), theme::bold_id(size * 1.12)),
-                Some(_) => (theme::text_faint(), FontId::proportional(size)),
-                None => (theme::text(), FontId::proportional(size)),
-            };
+            // O verso de agora em foco e o resto apagado. O tamanho é um só: mudar de
+            // verso não empurra os outros.
+            let id = ui.scope_id().with(("verso", track, i));
+            let lit = ui.ctx().animate_bool_with_time(id, now.is_none_or(|n| n == i), fade_time(0.25));
+            let color = palettes::mix(theme::text_faint(), theme::text(), lit);
+            let font = theme::bold_id(size * 1.06);
             let label = egui::Label::new(RichText::new(&l.text).font(font).color(color)).wrap();
             let r = ui.add(if l.at_ms.is_some() && song.is_some() { label.sense(Sense::click()) } else { label });
             if let (true, Some(t)) = (r.clicked(), l.at_ms) {
@@ -640,11 +648,7 @@ fn no_lyrics(app: &mut App, ui: &mut Ui, track: i64) {
 pub fn paint_backdrop(app: &mut App, ui: &Ui, rect: Rect, cover: f32) -> bool {
     let Some(art) = app.music.current().filter(|t| !t.missing).map(crate::music::art) else { return false };
     let Some(big) = app.music.covers.big(&art) else { return false };
-    // Recorta para preencher sem distorcer, como `background-size: cover`.
-    let (w, h) = (rect.width().max(1.0), rect.height().max(1.0));
-    let (u, v) = if w > h { (1.0, h / w) } else { (w / h, 1.0) };
-    let uv = Rect::from_center_size(pos2(0.5, 0.5), vec2(u, v));
-    ui.painter().image(big.blur.id(), rect, uv, Color32::WHITE);
+    ui.painter().image(big.blur.id(), rect, cover_page::crop(rect.size()), Color32::WHITE);
     ui.painter().rect_filled(rect, CornerRadius::ZERO, theme::bg_app().gamma_multiply(cover));
     true
 }
@@ -723,7 +727,13 @@ pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
         let side = (left.height() - controls).min(left.width()).clamp(90.0, 560.0);
         let block = side + controls;
         let y = left.min.y + ((left.height() - block) / 2.0).max(0.0);
-        let art = Rect::from_min_size(pos2(left.center().x - side / 2.0, y), Vec2::splat(side));
+        let mut art = Rect::from_min_size(pos2(left.center().x - side / 2.0, y), Vec2::splat(side));
+        // Capa nítida: sobe até o alto da janela e se desfaz no fundo, como nas páginas.
+        let melts = !showing && dissolves(app, &t);
+        if melts {
+            let side = ((body.max.y - controls - full.min.y) / MELT).min(left.width() + 80.0).max(90.0);
+            art = Rect::from_min_size(pos2(left.center().x - side / 2.0, full.min.y), Vec2::splat(side));
+        }
         let (w, bottom) = if showing {
             let h = (left.height() - controls).max(90.0);
             let area = Rect::from_min_size(left.min, vec2(left.width(), h));
@@ -731,10 +741,12 @@ pub fn render_fullscreen(app: &mut App, root: &mut Ui) {
             (left.width().min(760.0), area.max.y)
         } else {
             app.player_ui.stop_clip_video();
-            big_cover(app, ui, art, &t);
+            big_cover(app, ui, art, &t, melts);
             let on_cover = ui.interact(art, ui.scope_id().with("capa-grande"), Sense::click());
             track_context_menu(app, &on_cover, &t);
-            (side.clamp(300.0_f32.min(left.width()), left.width()), art.max.y)
+            let w = if melts { art.width() * 0.8 } else { side };
+            let bottom = if melts { art.min.y + art.height() * MELT } else { art.max.y };
+            (w.clamp(300.0_f32.min(left.width()), left.width()), bottom)
         };
         let below = Rect::from_min_size(pos2(left.center().x - w / 2.0, bottom + 22.0), vec2(w, controls - 22.0));
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(below).layout(Layout::top_down(Align::Min)));
@@ -835,7 +847,7 @@ fn clip_view(app: &mut App, ui: &Ui, area: Rect) {
     match &screen.texture {
         Some(t) => {
             let size = fit_in(area, t.resolution_vec2());
-            widgets::paint_texture(ui.painter(), Rect::from_center_size(area.center(), size), 10, t.id(), Color32::WHITE);
+            widgets::paint_texture(ui.painter(), Rect::from_center_size(area.center(), size), radius::MD, t.id(), Color32::WHITE);
         }
         None => {
             let r = Rect::from_center_size(area.center(), Vec2::splat(28.0));
@@ -847,7 +859,31 @@ fn clip_view(app: &mut App, ui: &Ui, area: Rect) {
     }
 }
 
-fn big_cover(app: &mut App, ui: &mut Ui, rect: Rect, t: &crate::music::library::Track) {
+/// Onde, na altura da capa que se desfaz, começa o texto.
+const MELT: f32 = 0.92;
+
+/// Duração de uma animação, ou nenhuma quando o sistema pede menos movimento.
+fn fade_time(s: f32) -> f32 {
+    if theme::motion() { s } else { 0.0 }
+}
+
+/// Se a capa pode ir de borda a borda: grande o bastante, sem vinil, sem cenário do
+/// tema para cobrir e fora do alto contraste.
+fn dissolves(app: &mut App, t: &crate::music::library::Track) -> bool {
+    if app.config.vinyl || app.config.high_contrast || !app.config.cover_pages || app.skin().is_some() {
+        return false;
+    }
+    let art = CoverRef::track(t).art;
+    let big = art.and_then(|a| app.music.covers.big(&a));
+    big.is_some_and(|b| b.art.resolution()[0] >= cover_page::SHARP)
+}
+
+fn big_cover(app: &mut App, ui: &mut Ui, rect: Rect, t: &crate::music::library::Track, melts: bool) {
+    // Em pausa a capa recua; ao tocar, volta.
+    let id = ui.scope_id().with("capa-recua");
+    let on = ui.ctx().animate_bool_with_time(id, app.music.is_playing(), fade_time(0.25));
+    let still = if app.config.vinyl { 1.0 } else { 0.93 };
+    let rect = Rect::from_center_size(rect.center(), rect.size() * egui::lerp(still..=1.0, cover_page::smooth(0.0, 1.0, on)));
     let cover = CoverRef::track(t);
     let big = cover.art.as_ref().and_then(|a| app.music.covers.big(a));
     if app.config.vinyl {
@@ -871,11 +907,18 @@ fn big_cover(app: &mut App, ui: &mut Ui, rect: Rect, t: &crate::music::library::
         }
         return;
     }
+    if let (true, Some(b)) = (melts, &big) {
+        use cover_page::smooth;
+        return cover_page::faded(ui.painter(), rect, b.art.id(), widgets::FULL_UV, |x, y| {
+            // No alto fica o nome da lista, que precisa ser lido.
+            smooth(0.0, 0.22, y) * smooth(0.0, 0.16, x) * (1.0 - smooth(0.84, 1.0, x)) * (1.0 - smooth(0.62, 0.98, y))
+        });
+    }
     let shadow = egui::epaint::Shadow { offset: [0, 14], blur: 46, spread: 0, color: Color32::from_black_alpha(110) };
-    ui.painter().add(shadow.as_shape(rect, CornerRadius::same(18)));
+    ui.painter().add(shadow.as_shape(rect, CornerRadius::same(radius::LG)));
     match big {
-        Some(b) => widgets::paint_texture(ui.painter(), rect, 18, b.art.id(), Color32::WHITE),
-        None => widgets::paint_cover(ui, &mut app.music.covers, rect, 18, &cover),
+        Some(b) => widgets::paint_texture(ui.painter(), rect, radius::LG, b.art.id(), Color32::WHITE),
+        None => widgets::paint_cover(ui, &mut app.music.covers, rect, radius::LG, &cover),
     }
 }
 

@@ -116,8 +116,12 @@ pub struct App {
     pub restyle: bool,
     /// Tema do sistema, para o modo "Sistema".
     system_dark: bool,
-    /// Cor viva da capa tocando (só quando a opção está ligada).
+    /// Cor da capa que manda na tela agora: a da página aberta ou a da música.
     pub cover_accent: Option<egui::Color32>,
+    /// Cores de onde a tela está vindo, e desde quando.
+    fade: Option<(crate::ui::palettes::Colors, std::time::Instant)>,
+    /// O que acabou de entrar na fila: o botão responde com um "feito".
+    queued: Option<(Vec<i64>, std::time::Instant)>,
     pub brand_texture: Option<egui::TextureHandle>,
     pub wordmark_texture: Option<egui::TextureHandle>,
     pub connection_texture: Option<egui::TextureHandle>,
@@ -164,6 +168,8 @@ pub enum Undo {
     Batch(i64),
     /// Uma correção de artista e o valor que ela tinha.
     Artist { name: String, kind: &'static str, before: Option<String> },
+    /// Músicas que acabaram de entrar numa playlist.
+    Added(i64, Vec<i64>),
     /// A ordem que uma playlist tinha.
     Order(i64, Vec<i64>),
 }
@@ -495,6 +501,8 @@ impl App {
             restyle: false,
             system_dark: true,
             cover_accent: None,
+            fade: None,
+            queued: None,
             gallery_textures: HashMap::new(),
             thumb_textures: HashMap::new(),
             thumb_ready: Arc::new(Mutex::new(Vec::new())),
@@ -659,15 +667,7 @@ impl App {
         self.pump_queue();
         self.tray_tick(ctx);
 
-        if self.config.accent_from_cover {
-            let art = self.music.current().map(crate::music::art);
-            let cover = art.and_then(|a| self.music.covers.get(&a)).and_then(|c| c.accent);
-            // `None` também é "ainda carregando": mantém a cor até a próxima chegar.
-            if cover.is_some() && cover != self.cover_accent {
-                self.cover_accent = cover;
-                self.restyle = true;
-            }
-        }
+        self.follow_cover();
 
         let epoch = crate::music::library::epoch();
         if self.devices_epoch != epoch {
@@ -684,7 +684,7 @@ impl App {
             let (text, error) = match n {
                 Notice::Playback { title, error } => {
                     crate::applog::error(&format!("tocar {title}: {error}"));
-                    (if pt { format!("Não foi possível tocar {title}") } else { format!("Couldn't play {title}") }, true)
+                    (if pt { format!("Não consegui tocar {title}. O arquivo pode estar danificado ou fora do lugar.") } else { format!("Couldn't play {title}. The file may be damaged or missing.") }, true)
                 }
                 Notice::GaveUp if pt => ("Várias músicas seguidas falharam. O disco delas está conectado?".into(), true),
                 Notice::GaveUp => ("Several songs failed in a row. Is their drive connected?".into(), true),
@@ -821,6 +821,59 @@ impl App {
         moved
     }
 
+    /// Troca as cores quando muda a capa que manda na tela.
+    fn follow_cover(&mut self) {
+        let playing = self.music.current().map(crate::music::art);
+        // Num tema com cenário a página fica com as cores dele.
+        let pages = self.config.cover_pages && self.skin().is_none();
+        let art = if pages && self.player_ui.fullscreen {
+            playing
+        } else if pages && self.lib.page_art.is_some() {
+            self.lib.page_art.clone()
+        } else {
+            playing.filter(|_| self.config.accent_from_cover)
+        };
+        // Enquanto a capa carrega, as cores de agora ficam.
+        let Some(cover) = art.map_or(Some(None), |a| self.music.covers.tone(&a)) else { return };
+        if cover != self.cover_accent {
+            self.cover_accent = cover;
+            self.fade = crate::ui::theme::motion().then(|| (crate::ui::theme::colors(), std::time::Instant::now()));
+            self.restyle = self.fade.is_none();
+        }
+    }
+
+    /// Um passo da passagem de uma paleta para a outra.
+    fn fade_theme(&mut self, ctx: &egui::Context) {
+        const TIME: f32 = 0.4;
+        let Some((from, since)) = self.fade else { return };
+        let t = since.elapsed().as_secs_f32() / TIME;
+        if t >= 1.0 {
+            return self.apply_theme(ctx);
+        }
+        let to = self.config.colors(self.system_dark, self.cover_accent);
+        let t = crate::ui::cover_page::smooth(0.0, 1.0, t);
+        crate::ui::theme::activate(ctx, crate::ui::palettes::Colors::between(&from, &to, t));
+        ctx.request_repaint();
+    }
+
+    /// Põe na fila; quem pediu mostra a confirmação no próprio botão.
+    pub fn enqueue(&mut self, ids: &[i64], next: bool) {
+        self.music.enqueue(ids, next);
+        self.queued = Some((ids.to_vec(), std::time::Instant::now()));
+    }
+
+    /// Se `ids` (ou qualquer coisa, sem ele) acabou de entrar na fila.
+    pub fn just_queued(&self, ctx: &egui::Context, ids: Option<&[i64]>) -> bool {
+        const SHOWN: std::time::Duration = std::time::Duration::from_millis(1600);
+        let Some((what, at)) = &self.queued else { return false };
+        let left = SHOWN.saturating_sub(at.elapsed());
+        if left.is_zero() || ids.is_some_and(|i| i != what.as_slice()) {
+            return false;
+        }
+        ctx.request_repaint_after(left);
+        true
+    }
+
     pub fn toast(&mut self, text: impl Into<String>, error: bool) {
         self.push_toast(text.into(), error, None);
     }
@@ -833,21 +886,23 @@ impl App {
         self.push_toast(text.into(), false, Some(undo));
     }
 
+    /// O que volta reaparece na tela: não precisa de outro aviso.
     pub fn undo(&mut self, what: Undo) {
-        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
         match what {
             Undo::History(id) => {
                 self.db.restore_history(id);
-                self.toast(if pt { "Restaurado" } else { "Restored" }, false);
+            }
+            Undo::Added(playlist, ids) => {
+                for id in ids {
+                    self.music.lib.remove_from_playlist(playlist, id);
+                }
             }
             Undo::Batch(batch) => crate::ui::batch::undo(self, batch),
             Undo::Order(playlist, ids) => {
                 self.music.lib.reorder_playlist(playlist, &ids);
-                self.toast(if pt { "Desfeito" } else { "Undone" }, false);
             }
             Undo::Artist { name, kind, before } => {
                 self.music.lib.restore_artist_rule(&name, kind, before.as_deref());
-                self.toast(if pt { "Desfeito" } else { "Undone" }, false);
             }
         }
     }
@@ -1230,7 +1285,7 @@ impl App {
         let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
         let (saved, kept_here) = self.write_song(&ed.path, &ed.t, &ed.cover);
         match saved {
-            Ok(()) => self.toast(if pt { "\u{e478} Música atualizada" } else { "\u{e478} Song updated" }, false),
+            Ok(()) => {}
             Err(e) if kept_here => {
                 crate::applog::info(&format!("capa guardada no app para {}: {e}", ed.path));
                 let msg = if pt {
@@ -1277,14 +1332,20 @@ impl App {
                 }
             }
             if bpm == 0 {
-                self.toast("Não foi possível detectar o BPM.", true);
+                let text = if self.config.lang == crate::ui::i18n::Lang::Pt {
+                    "Não achei o BPM: a música é curta ou não tem batida clara. Você pode digitar o número."
+                } else {
+                    "Couldn't find the BPM: the song is short or has no clear beat. You can type it in."
+                };
+                self.toast(text, true);
             }
         }
     }
 
     pub fn export_playlist(&mut self, entries: Vec<(String, String)>) {
+        let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
         if entries.is_empty() {
-            self.toast("Nada para exportar.", true);
+            self.toast(if pt { "Nada para exportar." } else { "Nothing to export." }, true);
             return;
         }
         let Some(mut out) = rfd::FileDialog::new()
@@ -1302,8 +1363,15 @@ impl App {
             s.push_str(&format!("#EXTINF:-1,{}\n{}\n", title, path));
         }
         match std::fs::write(&out, s) {
-            Ok(_) => self.toast("Playlist exportada.", false),
-            Err(e) => self.toast(&format!("Falha ao exportar: {}", e), true),
+            Ok(_) => self.toast(if pt { "Playlist exportada" } else { "Playlist exported" }, false),
+            Err(e) => {
+                let text = if pt {
+                    format!("Não consegui gravar a playlist: {e}. Escolha outra pasta e tente de novo.")
+                } else {
+                    format!("Couldn't save the playlist: {e}. Pick another folder and try again.")
+                };
+                self.toast(text, true)
+            },
         }
     }
 
@@ -1443,7 +1511,8 @@ impl App {
                 let key = format!("err:{}", e);
                 if self.last_signaled.as_deref() != Some(key.as_str()) {
                     self.last_signaled = Some(key);
-                    self.toast(format!("\u{e4f8} Falhou: {}", e), true);
+                    let pt = self.config.lang == crate::ui::i18n::Lang::Pt;
+                    self.toast(crate::download::engine::explain(e, pt), true);
                 }
             }
             _ => self.last_signaled = None,
@@ -1479,11 +1548,7 @@ impl App {
         let s = crate::ui::i18n::s(self.config.lang);
         if !crate::download::engine::looks_like_url(&url) {
             let mut op = self.operation.lock().unwrap();
-            op.phase = DownloadPhase::Failed(if self.config.lang == crate::ui::i18n::Lang::Pt {
-                "URL inválida. Cole um link válido (ex.: https://...)".to_string()
-            } else {
-                "Invalid URL. Paste a valid link (e.g. https://...)".to_string()
-            });
+            op.phase = DownloadPhase::Failed(crate::download::engine::BAD_LINK.to_string());
             return;
         }
 
@@ -1627,7 +1692,7 @@ impl App {
             i.error = None;
             if !crate::download::engine::looks_like_url(&url) {
                 i.loading = false;
-                i.error = Some("URL inválida.".to_string());
+                i.error = Some(crate::download::engine::explain(crate::download::engine::BAD_LINK, self.config.lang == crate::ui::i18n::Lang::Pt));
                 return;
             }
             i.loading = true;
@@ -1664,7 +1729,7 @@ impl App {
         }
         if !crate::download::engine::looks_like_url(&url) {
             self.operation.lock().unwrap().phase =
-                DownloadPhase::Failed("URL inválida.".to_string());
+                DownloadPhase::Failed(crate::download::engine::BAD_LINK.to_string());
             return;
         }
         let s = crate::ui::i18n::s(self.config.lang);
@@ -1862,6 +1927,7 @@ impl App {
     /// Cores que valem agora: tema escolhido, destaque do usuário e, se ligado, a
     /// cor da capa do que está tocando.
     pub fn apply_theme(&mut self, ctx: &egui::Context) {
+        self.fade = None;
         crate::ui::theme::set_compact(self.config.compact_ui);
         let cover = self.cover_accent;
         let dark = self.system_dark;
@@ -1920,6 +1986,7 @@ impl App {
             self.restyle = false;
             self.apply_theme(ctx);
         }
+        self.fade_theme(ctx);
 
         self.adjust_to_monitor(ctx);
         ctx.set_pixels_per_point(self.config.ui_scale.clamp(0.7, 2.0));

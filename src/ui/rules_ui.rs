@@ -5,6 +5,7 @@ use egui_phosphor::regular as ic;
 
 use crate::app::{App, Tab};
 use crate::music::rules::{Field, Op, Order, Rule, RulePlaylist, RuleSet};
+use crate::ui::cover_page;
 use crate::ui::i18n::Lang;
 use crate::ui::library_tab::{self, dialog, menu_item};
 use crate::ui::widgets::{self, CoverRef, tr};
@@ -60,7 +61,7 @@ fn menu(app: &mut App, ui: &mut Ui, r: &RulePlaylist) {
     ui.set_min_width(200.0);
     let ids = app.music.rule_ids(r.id).to_vec();
     if menu_item(ui, ic::QUEUE, tr(p, "Adicionar à fila", "Add to queue")) {
-        app.music.enqueue(&ids, false);
+        app.enqueue(&ids, false);
     }
     if menu_item(ui, ic::PENCIL_SIMPLE, tr(p, "Editar regras…", "Edit rules…")) {
         app.lib.rule_edit = Some(r.clone());
@@ -87,16 +88,15 @@ pub fn render_page(app: &mut App, ui: &mut Ui, id: i64) {
         app.lib.open_rule = None;
         return;
     };
-    if library_tab::back(ui, "Playlists") {
+    let ids = app.music.rule_ids(id).to_vec();
+    let cover = cover(app, id);
+    if cover_page::open(app, ui, Some("Playlists"), &cover) {
         app.lib.open_rule = None;
         return;
     }
-    let ids = app.music.rule_ids(id).to_vec();
-    let cover = cover(app, id);
-    if let Some(more) = library_tab::hero(app, ui, &cover, &r.name, &ids, None) {
-        egui::Popup::menu(&more).show(|ui| menu(app, ui, &r));
-    }
-    ui.add_space(14.0);
+    let more = cover_page::hero(app, ui, &cover, &r.name, &ids, None);
+    egui::Popup::menu(&more).show(|ui| menu(app, ui, &r));
+    ui.add_space(16.0);
     ui.horizontal_wrapped(|ui| {
         library_tab::search_box(app, ui, 260.0);
         if ui.add(theme::ghost_button(&format!("{}  {}", ic::PENCIL_SIMPLE, tr(p, "Editar regras", "Edit rules")))).clicked() {

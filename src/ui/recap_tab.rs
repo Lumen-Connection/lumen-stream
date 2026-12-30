@@ -214,7 +214,7 @@ fn toolbar(app: &mut App, ui: &mut Ui, period: Period, now: Period, can_save: bo
         if ui.add(theme::choice(tr(p, "Ano", "Year"), yearly)).clicked() && !yearly {
             app.recap.period = Some(Period::Year { year: period.year() });
         }
-        ui.add_space(10.0);
+        ui.add_space(8.0);
         if theme::icon_button(ui, ic::CARET_LEFT, 18.0, false, tr(p, "Período anterior", "Previous period")).clicked() {
             app.recap.period = Some(period.step(-1));
         }
@@ -410,7 +410,7 @@ fn silent(app: &mut App, ui: &mut Ui, data: &Data, period: Period, p: bool) {
         ui.set_width(ui.available_width());
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
         paint_rhythm(ui.painter(), rect, &data.rhythm, period, theme::bg_card());
-        ui.add_space(18.0);
+        ui.add_space(16.0);
         let heading = format!("{} {}", tr(p, "Nada ouvido", "Nothing played"), in_period(period, p));
         ui.add(egui::Label::new(theme::title(heading, 22.0)).wrap());
         let hint = tr(p, "O que tocar no Volumen passa a contar aqui.", "What you play in Volumen starts counting here.");
@@ -529,7 +529,7 @@ fn artists_and_albums(app: &mut App, ui: &mut Ui, r: &Recap, p: bool, play: &mut
     ];
     for (n, (heading, list, artists)) in groups.into_iter().filter(|g| !g.1.is_empty()).enumerate() {
         if n > 0 {
-            ui.add_space(18.0);
+            ui.add_space(16.0);
         }
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.label(theme::title(heading, 18.0));
@@ -791,7 +791,7 @@ pub fn home_banner(app: &mut App, ui: &mut Ui, p: bool) {
     };
     let [(plays, plays_word), (songs, songs_word), _] = counts(recap, p);
     let summary = format!("{}, {plays} {plays_word}, {songs} {songs_word}", listened(recap.ms));
-    ui.add_space(14.0);
+    ui.add_space(16.0);
     let card = theme::click_card(ui, &heading, |ui| {
         let w = ui.available_width();
         ui.set_min_width(w);

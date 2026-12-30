@@ -11,6 +11,8 @@ pub fn render(app: &mut App, root: &mut egui::Ui) {
         return render_overlays(app, ctx);
     }
     app.player_ui.stop_clip_video();
+    // A página que estiver aberta diz de novo qual é a capa dela.
+    app.lib.page_art = None;
     let full = root.max_rect();
     root.painter().rect_filled(full, egui::CornerRadius::ZERO, theme::bg_app());
     app.backdrop = app.config.art_background
@@ -52,7 +54,7 @@ pub fn render(app: &mut App, root: &mut egui::Ui) {
                         ui.style_mut().spacing.item_spacing = ui.ctx().global_style().spacing.item_spacing;
                         ui.add_space(if crate::ui::titlebar::is_fullscreen(ctx) { 26.0 } else { 8.0 });
                         render_tab_content(app, ctx, ui, tab);
-                        ui.add_space(26.0);
+                        ui.add_space(24.0);
                     });
                 });
             });
@@ -127,7 +129,7 @@ fn render_onboarding(app: &mut App, ctx: &egui::Context) {
                 ui.vertical_centered(|ui| {
                     ui.add(egui::Image::from_texture((tex.id(), egui::vec2(w, h))).tint(theme::accent_text()));
                 });
-                ui.add_space(10.0);
+                ui.add_space(8.0);
             }
 
             // Primeira decisão do onboarding: o idioma. O resto do modal já
@@ -138,7 +140,7 @@ fn render_onboarding(app: &mut App, ctx: &egui::Context) {
                     .size(12.0)
                     .family(theme::bold()),
             );
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 for (lang, label) in [
                     (crate::ui::i18n::Lang::Pt, "Português"),
@@ -155,7 +157,7 @@ fn render_onboarding(app: &mut App, ctx: &egui::Context) {
                     }
                 }
             });
-            ui.add_space(14.0);
+            ui.add_space(16.0);
 
             ui.label(
                 egui::RichText::new(if pt {
@@ -166,7 +168,7 @@ fn render_onboarding(app: &mut App, ctx: &egui::Context) {
                 .color(theme::text())
                 .size(14.0),
             );
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             let tips: &[&str] = if pt {
                 &[
                     "Cole um link em Baixar Vídeo/Música e clique em Download.",
@@ -187,7 +189,7 @@ fn render_onboarding(app: &mut App, ctx: &egui::Context) {
             for t in tips {
                 ui.label(egui::RichText::new(format!("•  {}", t)).color(theme::text_muted()).size(13.0));
             }
-            ui.add_space(14.0);
+            ui.add_space(16.0);
             if ui
                 .add(theme::accent_button(if pt { "Começar" } else { "Get started" }).min_size(egui::vec2(140.0, 38.0)))
                 .clicked()
@@ -219,7 +221,7 @@ fn render_orphans(app: &mut App, ctx: &egui::Context) {
                 .color(theme::text_muted())
                 .size(12.0),
             );
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             if list.is_empty() {
                 ui.label(
                     egui::RichText::new(if pt { "Nada encontrado. \u{e81a}" } else { "Nothing found. \u{e81a}" })
@@ -283,7 +285,7 @@ fn render_confirm_clear(app: &mut App, ctx: &egui::Context) {
                 })
                 .color(theme::text_muted()),
             );
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.add(theme::accent_button(if pt { "Limpar" } else { "Clear" })).clicked() {
                     confirm = true;
@@ -323,7 +325,7 @@ fn render_confirm_delete(app: &mut App, ctx: &egui::Context) {
                     .color(theme::text())
                     .family(theme::bold()),
             );
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             if file_exists {
                 ui.label(
                     egui::RichText::new(if pt {
@@ -542,7 +544,7 @@ fn render_tags_dialog(app: &mut App, ctx: &egui::Context) {
                 .color(theme::text_muted())
                 .size(12.0),
             );
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             if let Some((_, tags)) = app.history_tag_edit.as_mut() {
                 ui.add(
                     egui::TextEdit::singleline(tags)
@@ -550,7 +552,7 @@ fn render_tags_dialog(app: &mut App, ctx: &egui::Context) {
                         .text_color(theme::text()),
                 );
             }
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.add(theme::accent_button(if pt { "Salvar" } else { "Save" })).clicked() {
                     if let Some((id, tags)) = &app.history_tag_edit {
@@ -586,7 +588,7 @@ fn render_qr_window(app: &mut App, ctx: &egui::Context) {
                     egui::Image::from_texture((tex.id(), tex.resolution_vec2()))
                         .fit_to_exact_size(egui::vec2(240.0, 240.0)),
                 );
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(crate::ui::music_tab::short_link(&url))
                         .color(theme::text_muted())
@@ -676,7 +678,7 @@ fn render_inspector(app: &mut App, ctx: &egui::Context) {
                 .color(theme::text_muted())
                 .size(12.0),
             );
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 egui::Grid::new("fmt_grid")
                     .striped(true)
@@ -734,7 +736,7 @@ fn render_toasts(app: &mut App, ctx: &egui::Context) {
                     let line = if t.error { theme::danger() } else { theme::border() };
                     egui::Frame::NONE
                         .fill(theme::bg_card())
-                        .corner_radius(egui::CornerRadius::same(8))
+                        .corner_radius(egui::CornerRadius::same(theme::radius::SM))
                         .stroke(egui::Stroke::new(1.0_f32, line))
                         .inner_margin(egui::Margin::symmetric(14, 10))
                         .show(ui, |ui| {
@@ -755,7 +757,7 @@ fn render_toasts(app: &mut App, ctx: &egui::Context) {
                                 }
                             });
                         });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                 }
             });
         });
@@ -775,7 +777,7 @@ fn sparkline(ui: &mut egui::Ui, data: &[f32]) {
     let w = ui.available_width().min(340.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 48.0), egui::Sense::hover());
     ui.painter()
-        .rect_filled(rect, egui::CornerRadius::same(6), theme::bg_card());
+        .rect_filled(rect, egui::CornerRadius::same(theme::radius::SM), theme::bg_card());
     if data.len() < 2 {
         return;
     }
@@ -896,7 +898,7 @@ fn gif_options(ui: &mut egui::Ui, preset: &mut String, from_gif: bool, pt: bool)
                 }
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
     };
     row(
         if pt { "Largura do GIF" } else { "GIF width" },
@@ -918,7 +920,7 @@ fn gif_options(ui: &mut egui::Ui, preset: &mut String, from_gif: bool, pt: bool)
         .color(theme::text_faint())
         .size(12.0),
     );
-    ui.add_space(6.0);
+    ui.add_space(8.0);
 }
 
 fn free_space(folder: &std::path::Path) -> Option<i64> {
@@ -1132,11 +1134,11 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                 .size(12.0),
                         );
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
 
                     ui.label(s.f_filename);
                     ui.text_edit_singleline(&mut new_file_name);
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
 
                     ui.label(s.f_folder);
                     ui.horizontal(|ui| {
@@ -1158,7 +1160,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                             }
                         }
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
 
                     theme::check(ui, &mut new_create_subfolder, s.f_subfolder);
                     if new_create_subfolder {
@@ -1167,7 +1169,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                             ui.text_edit_singleline(&mut new_subfolder_name);
                         });
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
 
                     ui.label(if is_convert { s.f_format_to } else { s.f_format });
                     ui.horizontal_wrapped(|ui| {
@@ -1216,7 +1218,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                             .size(12.0),
                         );
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
 
                     if is_convert
                         && crate::download::engine::categorize(&source_file)
@@ -1274,7 +1276,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                             });
                             new_convert_preset = format!("manual:{}:{}:{}:{}", h.trim(), fps.trim(), vb.trim(), ab.trim());
                         }
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                     }
 
                     let from_gif = is_convert
@@ -1305,7 +1307,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                 }
                             }
                         });
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
 
                         if media_type == MediaType::Video {
                             if let Some(pv) = &preview {
@@ -1329,7 +1331,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                             }
                                         }
                                     });
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                 }
                             }
                         }
@@ -1353,10 +1355,10 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                         }
 
                         if is_live {
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             egui::Frame::NONE
                                 .fill(theme::bg_card_hover())
-                                .corner_radius(egui::CornerRadius::same(8))
+                                .corner_radius(egui::CornerRadius::same(theme::radius::SM))
                                 .inner_margin(egui::Margin::same(10))
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
@@ -1693,7 +1695,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                     .fill(theme::danger())
                                     .animate(true),
                             );
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             let elapsed = app
                                 .live_started
                                 .map(|t| t.elapsed().as_secs())
@@ -1718,7 +1720,7 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                 .size(12.0),
                             );
                             sparkline(ui, &hist);
-                            ui.add_space(10.0);
+                            ui.add_space(8.0);
                             ui.horizontal(|ui| {
                                 if ui
                                     .add(
@@ -1891,8 +1893,8 @@ fn render_modal(app: &mut App, ctx: &egui::Context) {
                                 .color(theme::danger())
                                 .size(16.0),
                         );
-                        ui.add_space(6.0);
-                        ui.label(msg.as_str());
+                        ui.add_space(8.0);
+                        ui.label(crate::download::engine::explain(msg, app.config.lang == crate::ui::i18n::Lang::Pt));
                         ui.add_space(12.0);
                         if ui
                             .add(

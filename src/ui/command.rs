@@ -263,13 +263,13 @@ fn row(app: &mut App, ui: &mut Ui, h: &Hit, selected: bool) -> egui::Response {
     }
     if selected || resp.hovered() {
         let fill = if selected { theme::accent_soft() } else { theme::bg_card_hover() };
-        ui.painter().rect_filled(rect, CornerRadius::same(9), fill);
+        ui.painter().rect_filled(rect, CornerRadius::same(theme::radius::SM), fill);
     }
     let cy = rect.center().y;
     let x = match &h.cover {
         Some(c) => {
             let art = Rect::from_center_size(pos2(rect.min.x + 28.0, cy), Vec2::splat(38.0));
-            widgets::paint_cover(ui, &mut app.music.covers, art, 7, c);
+            widgets::paint_cover(ui, &mut app.music.covers, art, theme::radius::SM, c);
             art.max.x + 12.0
         }
         None => {

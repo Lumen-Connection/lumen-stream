@@ -44,6 +44,52 @@ struct Release {
 /// Da mais nova para a mais antiga.
 const RELEASES: &[Release] = &[
     Release {
+        version: "2.7.3",
+        main: &[
+            Item {
+                icon: ic::IMAGE,
+                title: ("A capa manda na tela", "The cover sets the scene"),
+                text: (
+                    "Playlists, álbuns e artistas abrem com a capa grande, que se dissolve no fundo, e as cores da página saem dela. Dá para desligar em Configurações, Aparência.",
+                    "Playlists, albums and artists open with a large cover that melts into the background, and the page takes its colours from it. You can turn this off in Settings, Appearance.",
+                ),
+                go: Some(Try::Playlists),
+            },
+            Item {
+                icon: ic::MUSIC_NOTES,
+                title: ("Player com mais resposta", "A player that responds"),
+                text: (
+                    "O tempo aparece sobre a barra enquanto você arrasta, a capa recolhe na pausa e a letra destaca o verso atual.",
+                    "The time shows above the bar while you drag, the cover pulls back when paused, and lyrics highlight the current line.",
+                ),
+                go: None,
+            },
+            Item {
+                icon: ic::CHECK,
+                title: ("Menos avisos", "Fewer notices"),
+                text: (
+                    "A confirmação aparece no próprio botão. Os avisos ficam para erros, tarefas longas e o que dá para desfazer.",
+                    "Buttons confirm the action themselves. Notices are kept for errors, long tasks and things you can undo.",
+                ),
+                go: None,
+            },
+            Item {
+                icon: ic::WARNING_CIRCLE,
+                title: ("Erros que ajudam", "Errors that help"),
+                text: (
+                    "As mensagens dizem o que aconteceu e o que fazer. Na fila, um download que falhou tem o botão Tentar de novo.",
+                    "Messages say what happened and what to do. In the queue, a failed download has a Try again button.",
+                ),
+                go: None,
+            },
+        ],
+        more: &[
+            ("Gênero e ano aparecem nas páginas quando a biblioteca tem essa informação.", "Genre and year show on pages when the library has them."),
+            ("O nome e o botão Tocar ficam no alto enquanto você rola a lista.", "The name and the Play button stay at the top as you scroll."),
+            ("Sem internet, a fila volta a tentar sozinha.", "When offline, the queue tries again by itself."),
+        ],
+    },
+    Release {
         version: "2.7.2",
         main: &[
             Item {
@@ -461,12 +507,12 @@ mod tests {
 
     #[test]
     fn news_show_once_after_an_update_and_never_on_a_new_install() {
-        assert_eq!(since("", "2.6.0"), [3], "quem vem da 2.5, que não guardava a versão vista");
-        assert_eq!(since("2.5.0", "2.7.0"), [2, 3], "pulou uma versão");
+        assert_eq!(since("", "2.6.0"), [4], "quem vem da 2.5, que não guardava a versão vista");
+        assert_eq!(since("2.5.0", "2.7.0"), [3, 4], "pulou uma versão");
         assert_eq!(since("2.6.0", "2.6.0"), Vec::<usize>::new());
         assert_eq!(since("2.5.0", "2.5.9"), Vec::<usize>::new(), "nada do futuro");
         let mut c = Config { onboarded: true, seen_version: "2.6.0".into(), ..Default::default() };
-        assert_eq!(at_start(&mut c).shown, [0, 1, 2]);
+        assert_eq!(at_start(&mut c).shown, [0, 1, 2, 3]);
         assert!(at_start(&mut c).shown.is_empty(), "uma vez só");
         let mut c = Config { onboarded: false, ..Default::default() };
         assert!(at_start(&mut c).shown.is_empty(), "instalação nova");
